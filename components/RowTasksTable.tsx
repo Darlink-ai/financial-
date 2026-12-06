@@ -71,6 +71,7 @@ export function RowTasksTable({
   onAskSend,
   renderRowActions,
   displayAmount,
+  selectable,
   emptyLabel = "Aucune tâche pour l’instant.",
 }: {
   title: string;
@@ -86,6 +87,13 @@ export function RowTasksTable({
   /** Si fourni, ajoute une colonne « Montant affiché » (montant imprimé
    *  sur la facture, qui peut différer du débit bancaire). */
   displayAmount?: (r: Enriched) => number | null;
+  /** Si fourni, ajoute des cases à cocher + « tout sélectionner ». */
+  selectable?: {
+    selected: Set<string>;
+    keyOf: (r: Enriched) => string;
+    onToggle: (r: Enriched) => void;
+    onToggleAll: (selectAll: boolean) => void;
+  };
   emptyLabel?: string;
 }) {
   const sameName = useMemo(() => {
@@ -131,6 +139,16 @@ export function RowTasksTable({
   return (
     <section className="card overflow-hidden">
       <div className="px-5 py-3 border-b border-border flex items-center gap-2">
+        {selectable && (
+          <input
+            type="checkbox"
+            className="shrink-0 cursor-pointer"
+            checked={items.length > 0 && items.every((it) => selectable.selected.has(selectable.keyOf(it)))}
+            onChange={(e) => selectable.onToggleAll(e.target.checked)}
+            title="Tout sélectionner"
+            aria-label="Tout sélectionner"
+          />
+        )}
         {icon}
         <div className="text-[13px] font-medium">{title}</div>
         <span className="text-[11px] text-muted ml-2">
@@ -156,6 +174,7 @@ export function RowTasksTable({
               <table className="w-full text-[13px] border-collapse">
                 <thead className="border-b border-border">
                   <tr>
+                    {selectable && <th className={`${TH} w-10`}></th>}
                     <th className={`${TH} w-16`}>#</th>
                     <th className={`${TH} w-20`}>Compte</th>
                     <th className={`${TH} w-28`}>Date</th>
@@ -176,6 +195,17 @@ export function RowTasksTable({
                         (r.problem ? "bg-err/5 hover:bg-err/10" : "hover:bg-panel2")
                       }
                     >
+                      {selectable && (
+                        <td className={`${TD} pr-0`}>
+                          <input
+                            type="checkbox"
+                            className="cursor-pointer"
+                            checked={selectable.selected.has(selectable.keyOf(r))}
+                            onChange={() => selectable.onToggle(r)}
+                            aria-label={`Sélectionner la ligne ${r.rowNumber}`}
+                          />
+                        </td>
+                      )}
                       <td
                         className={
                           `${TD} text-muted tabular-nums border-l-2 ` +

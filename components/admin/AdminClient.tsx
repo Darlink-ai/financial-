@@ -5,6 +5,7 @@ import { Check, ExternalLink, FileText, Loader2, Pencil, PlusCircle, Search } fr
 import { RowTasksTable, type Enriched } from "@/components/RowTasksTable";
 import { CreatedInvoices, type CreatedInvoice } from "@/components/admin/CreatedInvoices";
 import { EditPendingDialog } from "@/components/admin/EditPendingDialog";
+import { Modal } from "@/components/admin/Modal";
 
 type Created = {
   id: string;
@@ -36,6 +37,9 @@ export function AdminClient() {
   const [busy, setBusy] = useState<string | null>(null);
   const [previews, setPreviews] = useState<Record<string, string>>({});
   const [editingRow, setEditingRow] = useState<Enriched | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirmBulk, setConfirmBulk] = useState(false);
+  const [bulk, setBulk] = useState<{ done: number; total: number } | null>(null);
 
   async function reload() {
     try {
@@ -76,6 +80,82 @@ export function AdminClient() {
     }
     return map;
   }, [items]);
+
+  const selectedRows = (items ?? []).filter((r) => selected.has(keyOf(r)));
+
+  function toggleRow(r: Enriched) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      const k = keyOf(r);
+      if (next.has(k)) next.delete(k);
+      else next.add(k);
+      return next;
+    });
+  }
+
+  function toggleAll(selectAll: boolean) {
+    setSelected(selectAll ? new Set((items ?? []).map(keyOf)) : new Set());
+  }
+
+  /**
+   * Crée toutes les lignes sélectionnées d'un coup : PDF, classement, Drive,
+   * rapprochement — sans ouvrir d'aperçu. Séquentiel pour ne pas saturer
+   * Drive, et pour qu'un échec n'arrête pas les suivantes.
+   */
+  async function createSelected() {
+    setConfirmBulk(false);
+    const list = selectedRows;
+    if (list.length === 0 || bulk) return;
+
+    setBulk({ done: 0, total: list.length });
+    setError(null);
+    setNotice(null);
+
+    let ok = 0;
+    let drive = 0;
+    let failed = 0;
+    const failures: string[] = [];
+
+    for (let i = 0; i < list.length; i++) {
+      setBulk({ done: i, total: list.length });
+      const r = list[i];
+      try {
+        const res = await fetch("/api/admin/a-creer", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            month: r.month,
+            currency: r.accountCurrency,
+            row: r.rowNumber,
+          }),
+        });
+        const body = (await res.json().catch(() => ({}))) as {
+          uploadedToDrive?: boolean;
+          message?: string;
+        };
+        if (!res.ok) {
+          failed++;
+          failures.push(`#${r.rowNumber} ${body.message ?? `HTTP ${res.status}`}`);
+          continue;
+        }
+        ok++;
+        if (body.uploadedToDrive) drive++;
+      } catch (e) {
+        failed++;
+        failures.push(`#${r.rowNumber} ${(e as Error).message}`);
+      }
+    }
+
+    setBulk(null);
+    setSelected(new Set());
+    setPreviews({});
+    await reload();
+    const parts = [`${ok} facture${ok > 1 ? "s" : ""} créée${ok > 1 ? "s" : ""}`];
+    if (drive > 0) parts.push(`${drive} envoyée${drive > 1 ? "s" : ""} sur Drive`);
+    if (failed > 0) parts.push(`${failed} échec${failed > 1 ? "s" : ""}`);
+    const detail = failures.length ? ` — ${failures.slice(0, 3).join(" · ")}` : "";
+    setNotice(`${parts.join(", ")}.${detail}`);
+  }
 
   /** Génère l'aperçu dans un nouvel onglet, sans rien écrire en base. */
   async function generate(r: Enriched) {
@@ -245,6 +325,61 @@ export function AdminClient() {
         />
       )}
 
+      {(selectedRows.length > 0 || bulk) && (
+        <div className="card px-4 py-3 flex items-center gap-3 flex-wrap">
+          {bulk ? (
+            <>
+              <Loader2 size={14} className="animate-spin text-accent" />
+              <span className="text-[13px]">
+                Création en cours — {bulk.done} / {bulk.total}
+              </span>
+              <span className="text-[11.5px] text-muted ml-auto">
+                Ne ferme pas cet onglet.
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="text-[13px]">
+                {selectedRows.length} ligne{selectedRows.length > 1 ? "s" : ""} sélectionnée
+                {selectedRows.length > 1 ? "s" : ""}
+              </span>
+              <button
+                onClick={() => setSelected(new Set())}
+                className="btn !py-1 !px-2 text-[12px]"
+              >
+                Désélectionner
+              </button>
+              <button
+                onClick={() => setConfirmBulk(true)}
+                className="btn btn-primary !py-1 !px-2 text-[12px] ml-auto"
+              >
+                <Check size={12} /> Créer tous ({selectedRows.length})
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {confirmBulk && (
+        <Modal onClose={() => setConfirmBulk(false)} maxWidth="max-w-md">
+          <div className="text-[14px] font-medium">
+            Créer {selectedRows.length} facture{selectedRows.length > 1 ? "s" : ""} ?
+          </div>
+          <p className="text-[12.5px] text-muted leading-relaxed">
+            Chaque ligne devient une facture (PDF + classement comptable), est envoyée sur
+            Drive et rapprochée du relevé. Aucun aperçu ne s’ouvrira.
+          </p>
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button onClick={() => setConfirmBulk(false)} className="btn">
+              Annuler
+            </button>
+            <button onClick={() => void createSelected()} className="btn btn-primary">
+              <Check size={13} /> Créer les {selectedRows.length}
+            </button>
+          </div>
+        </Modal>
+      )}
+
       {items === null ? (
         <div className="px-1 py-10 text-muted text-[13px] flex items-center gap-2">
           <Loader2 size={14} className="animate-spin" /> Chargement…
@@ -257,6 +392,12 @@ export function AdminClient() {
           items={items}
           query={query}
           emptyLabel="Aucune facture à créer pour l’instant."
+          selectable={{
+            selected,
+            keyOf,
+            onToggle: toggleRow,
+            onToggleAll: toggleAll,
+          }}
           // Montant réellement imprimé : la surcharge si elle existe, sinon
           // le débit du relevé. Le tableau le met en évidence quand il diffère.
           displayAmount={(r) =>
@@ -265,6 +406,9 @@ export function AdminClient() {
           renderRowActions={(r) => {
             const key = keyOf(r);
             const href = previews[key];
+            if (bulk) {
+              return <span className="text-[12px] text-muted">…</span>;
+            }
             if (busy === key) {
               return (
                 <span className="inline-flex items-center gap-1.5 text-[12px] text-muted">
