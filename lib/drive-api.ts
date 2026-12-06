@@ -253,3 +253,37 @@ export async function fetchUserEmail(accessToken: string): Promise<string> {
   const data = (await r.json()) as { email: string };
   return data.email;
 }
+
+/**
+ * Remplace le contenu d'un fichier Drive existant (PATCH media), en
+ * conservant son id et son nom. Utilisé quand on régénère une facture
+ * reconstituée après édition : `uploadPdf` ne réécrit jamais un fichier
+ * existant, il le saute.
+ */
+export async function replacePdfContent(opts: {
+  accessToken: string;
+  fileId: string;
+  pdfBuffer: Buffer;
+}): Promise<DriveFile> {
+  const magic = opts.pdfBuffer.subarray(0, 5).toString("ascii");
+  if (magic !== "%PDF-") {
+    throw new Error(`pdf invalide (magic="${magic}")`);
+  }
+  const blob = new Blob([new Uint8Array(opts.pdfBuffer)], {
+    type: "application/pdf",
+  });
+  const url = `${DRIVE_UPLOAD}/files/${opts.fileId}?uploadType=media&fields=id,name,size,webViewLink`;
+  const r = await fetch(url, {
+    method: "PATCH",
+    signal: timeoutSignal(DRIVE_UPLOAD_TIMEOUT_MS),
+    headers: {
+      Authorization: `Bearer ${opts.accessToken}`,
+      "Content-Type": "application/pdf",
+    },
+    body: blob,
+  });
+  if (!r.ok) {
+    throw new Error(`drive replace ${r.status}: ${(await r.text()).slice(0, 300)}`);
+  }
+  return (await r.json()) as DriveFile;
+}

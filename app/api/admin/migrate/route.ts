@@ -32,6 +32,19 @@ const STATEMENTS: string[] = [
      WHERE creditor_key IS NOT NULL`,
   `ALTER TABLE row_assignments
      ADD COLUMN IF NOT EXISTS problem BOOLEAN NOT NULL DEFAULT FALSE`,
+  `CREATE TABLE IF NOT EXISTS merchant_defaults (
+     creditor_key   TEXT PRIMARY KEY,
+     creditor_name  TEXT,
+     description    TEXT,
+     logo_b64       TEXT,
+     logo_mime      TEXT,
+     logo_disabled  BOOLEAN NOT NULL DEFAULT FALSE,
+     updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+   )`,
+  `ALTER TABLE merchant_defaults
+     ADD COLUMN IF NOT EXISTS logo_disabled BOOLEAN NOT NULL DEFAULT FALSE`,
+  `ALTER TABLE invoices
+     ADD COLUMN IF NOT EXISTS self_invoice JSONB`,
 ];
 
 export async function POST(req: Request) {

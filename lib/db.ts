@@ -1614,3 +1614,255 @@ export async function dbInfo() {
     counts: { businesses: b, mailboxes: mb, mappings: map, invoices: inv, revenues: rev },
   };
 }
+
+// ---- Factures « à créer » : surcharges par facture + défauts par débiteur ----
+//
+// `invoices.self_invoice` (JSONB) porte les surcharges d'une facture
+// reconstituée : description, logo, clé débiteur, domaine.
+// `merchant_defaults` porte ce qui est repris par défaut pour un débiteur
+// (logo + description) quand une nouvelle ligne du même marchand apparaît.
+
+let _selfSchemaReady = false;
+
+async function ensureSelfInvoiceSchema(): Promise<void> {
+  if (_selfSchemaReady) return;
+  const sql = client();
+  // DDL au premier appel de chaque instance : deux invocations simultanées
+  // peuvent se marcher dessus (IF NOT EXISTS n'est pas atomique sous Postgres).
+  // On log et on continue — la table existe déjà dans ce cas.
+  try {
+    await sql`
+      CREATE TABLE IF NOT EXISTS merchant_defaults (
+        creditor_key   TEXT PRIMARY KEY,
+        creditor_name  TEXT,
+        description    TEXT,
+        logo_b64       TEXT,
+        logo_mime      TEXT,
+        logo_disabled  BOOLEAN NOT NULL DEFAULT FALSE,
+        updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+      )
+    `;
+    await sql`ALTER TABLE merchant_defaults ADD COLUMN IF NOT EXISTS logo_disabled BOOLEAN NOT NULL DEFAULT FALSE`;
+    await sql`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS self_invoice JSONB`;
+  } catch (e) {
+    console.warn("[db] ensureSelfInvoiceSchema:", (e as Error).message);
+  }
+  _selfSchemaReady = true;
+}
+
+export type SelfInvoiceMeta = {
+  creditorKey: string | null;
+  label: string | null;
+  domain: string | null;
+  description: string | null;
+  logoB64: string | null;
+  logoMime: string | null;
+  /** true = pas de logo du tout (l'utilisateur l'a retiré). */
+  logoDisabled: boolean;
+  /** true = le dernier PDF généré porte effectivement un logo. */
+  logoPresent: boolean;
+};
+
+const EMPTY_META: SelfInvoiceMeta = {
+  creditorKey: null,
+  label: null,
+  domain: null,
+  description: null,
+  logoB64: null,
+  logoMime: null,
+  logoDisabled: false,
+  logoPresent: false,
+};
+
+function mapSelfMeta(raw: unknown): SelfInvoiceMeta {
+  if (!raw || typeof raw !== "object") return { ...EMPTY_META };
+  const o = raw as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === "string" && v.length > 0 ? v : null);
+  return {
+    creditorKey: str(o.creditorKey),
+    label: str(o.label),
+    domain: str(o.domain),
+    description: str(o.description),
+    logoB64: str(o.logoB64),
+    logoMime: str(o.logoMime),
+    logoDisabled: o.logoDisabled === true,
+    logoPresent: o.logoPresent === true,
+  };
+}
+
+export async function getSelfInvoiceMeta(id: string): Promise<SelfInvoiceMeta> {
+  await ensureSelfInvoiceSchema();
+  const sql = client();
+  const rows = await sql<{ self_invoice: unknown }[]>`
+    SELECT self_invoice FROM invoices WHERE id = ${id}
+  `;
+  return mapSelfMeta(rows[0]?.self_invoice);
+}
+
+export async function setSelfInvoiceMeta(
+  id: string,
+  meta: SelfInvoiceMeta,
+): Promise<void> {
+  await ensureSelfInvoiceSchema();
+  const sql = client();
+  await sql`
+    UPDATE invoices SET self_invoice = ${sql.json(meta)} WHERE id = ${id}
+  `;
+}
+
+export type MerchantDefault = {
+  creditorKey: string;
+  creditorName: string | null;
+  description: string | null;
+  logoB64: string | null;
+  logoMime: string | null;
+  logoDisabled: boolean;
+};
+
+export async function getMerchantDefault(
+  creditorKey: string,
+): Promise<MerchantDefault | null> {
+  if (!creditorKey) return null;
+  await ensureSelfInvoiceSchema();
+  const sql = client();
+  const rows = await sql<
+    {
+      creditor_key: string;
+      creditor_name: string | null;
+      description: string | null;
+      logo_b64: string | null;
+      logo_mime: string | null;
+      logo_disabled: boolean;
+    }[]
+  >`
+    SELECT creditor_key, creditor_name, description, logo_b64, logo_mime, logo_disabled
+    FROM merchant_defaults WHERE creditor_key = ${creditorKey}
+  `;
+  const r = rows[0];
+  if (!r) return null;
+  return {
+    creditorKey: r.creditor_key,
+    creditorName: r.creditor_name,
+    description: r.description,
+    logoB64: r.logo_b64,
+    logoMime: r.logo_mime,
+    logoDisabled: r.logo_disabled === true,
+  };
+}
+
+/** Enregistre (ou met à jour) le modèle d'un débiteur. Les champs laissés
+ *  à null sont conservés tels quels : on ne veut pas effacer un logo en
+ *  changeant juste la description. */
+export async function upsertMerchantDefault(d: {
+  creditorKey: string;
+  creditorName?: string | null;
+  description?: string | null;
+  logoB64?: string | null;
+  logoMime?: string | null;
+  logoDisabled?: boolean;
+}): Promise<void> {
+  if (!d.creditorKey) return;
+  await ensureSelfInvoiceSchema();
+  const sql = client();
+  const existing = await getMerchantDefault(d.creditorKey);
+  const description = d.description !== undefined ? d.description : existing?.description ?? null;
+  const logoB64 = d.logoB64 !== undefined ? d.logoB64 : existing?.logoB64 ?? null;
+  const logoMime = d.logoMime !== undefined ? d.logoMime : existing?.logoMime ?? null;
+  const logoDisabled =
+    d.logoDisabled !== undefined ? d.logoDisabled : existing?.logoDisabled ?? false;
+  await sql`
+    INSERT INTO merchant_defaults (creditor_key, creditor_name, description, logo_b64, logo_mime, logo_disabled, updated_at)
+    VALUES (${d.creditorKey}, ${d.creditorName ?? existing?.creditorName ?? null},
+            ${description}, ${logoB64}, ${logoMime}, ${logoDisabled}, now())
+    ON CONFLICT (creditor_key) DO UPDATE SET
+      creditor_name = EXCLUDED.creditor_name,
+      description   = EXCLUDED.description,
+      logo_b64      = EXCLUDED.logo_b64,
+      logo_mime     = EXCLUDED.logo_mime,
+      logo_disabled = EXCLUDED.logo_disabled,
+      updated_at    = now()
+  `;
+}
+
+export type SelfInvoiceRow = {
+  id: string;
+  creditor: string | null;
+  amount: number | null;
+  currency: string | null;
+  invoiceDate: string | null;
+  accountCurrency: string;
+  excelRowMatched: number | null;
+  finalName: string | null;
+  drivePath: string | null;
+  status: string;
+  number: string | null;
+  description: string | null;
+  hasLogo: boolean;
+  creditorKey: string | null;
+  label: string | null;
+};
+
+/** Factures reconstituées, les plus récentes d'abord. */
+export async function listSelfInvoices(limit = 200): Promise<SelfInvoiceRow[]> {
+  await ensureSelfInvoiceSchema();
+  const sql = client();
+  const rows = await sql<
+    {
+      id: string;
+      creditor: string | null;
+      amount: string | null;
+      currency: string | null;
+      invoice_date: Date | null;
+      account_currency: string | null;
+      excel_row_matched: number | null;
+      final_name: string | null;
+      drive_path: string | null;
+      status: string;
+      attachment: { name?: string } | null;
+      self_invoice: unknown;
+    }[]
+  >`
+    SELECT id, creditor, amount, currency, invoice_date, account_currency,
+           excel_row_matched, final_name, drive_path, status, attachment,
+           self_invoice
+    FROM invoices
+    WHERE mailbox_id = 'self-billed'
+    ORDER BY invoice_date DESC NULLS LAST, id DESC
+    LIMIT ${limit}
+  `;
+
+  return rows.map((r) => {
+    const meta = mapSelfMeta(r.self_invoice);
+    return {
+      id: r.id,
+      creditor: r.creditor,
+      amount: r.amount != null ? Number(r.amount) : null,
+      currency: r.currency,
+      invoiceDate: r.invoice_date ? r.invoice_date.toISOString().slice(0, 10) : null,
+      accountCurrency: r.account_currency ?? "USD",
+      excelRowMatched: r.excel_row_matched,
+      finalName: r.final_name,
+      drivePath: r.drive_path,
+      status: r.status,
+      number: r.attachment?.name ? r.attachment.name.replace(/\.pdf$/i, "") : null,
+      description: meta.description,
+      hasLogo: meta.logoPresent,
+      creditorKey: meta.creditorKey,
+      label: meta.label,
+    };
+  });
+}
+
+/** Remplace le PDF stocké d'une facture (après régénération). */
+export async function replaceInvoiceAttachment(
+  id: string,
+  att: { b64: string; sizeBytes: number; name: string; pages: number },
+): Promise<void> {
+  const sql = client();
+  await sql`
+    UPDATE invoices SET
+      attachment_b64 = ${att.b64},
+      attachment = ${sql.json({ name: att.name, sizeBytes: att.sizeBytes, pages: att.pages })}
+    WHERE id = ${id}
+  `;
+}

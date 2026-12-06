@@ -39,7 +39,9 @@ import {
   updateDriveAccessToken,
 } from "./db";
 import {
+  findFileByName,
   findOrCreateFolder,
+  replacePdfContent,
   uploadPdf,
   type DriveFile,
 } from "./drive-api";
@@ -153,6 +155,40 @@ export async function uploadInvoiceToDrive(
   return {
     driveFileId: file.id,
     drivePath,
+    webViewLink: file.webViewLink,
+  };
+}
+
+/**
+ * Ré-upload d'une facture déjà présente sur Drive (après édition) :
+ * on retrouve le fichier par son nom dans le dossier du mois et on
+ * remplace son contenu. Si le fichier n'existe pas (Drive déconnecté
+ * entre-temps), on retombe sur un upload normal.
+ */
+export async function replaceInvoiceOnDrive(
+  input: DriveUploadInput,
+): Promise<DriveUploadResult | null> {
+  const accessToken = await getDriveAccessToken();
+  if (!accessToken) return null;
+  const cfg = await getDriveWithTokens();
+  if (!cfg) return null;
+
+  const rootId = await ensureRootFolderId(accessToken, cfg.rootFolderName, cfg.rootFolderId);
+  const monthFolder = monthFolderName(input.invoiceDateIso);
+  const monthId = await cachedFindOrCreate(accessToken, rootId, monthFolder);
+
+  const existing = await findFileByName(accessToken, monthId, `${input.finalName}.pdf`);
+  if (!existing) {
+    return await uploadInvoiceToDrive(input);
+  }
+  const file = await replacePdfContent({
+    accessToken,
+    fileId: existing.id,
+    pdfBuffer: input.pdfBuffer,
+  });
+  return {
+    driveFileId: file.id,
+    drivePath: `/${cfg.rootFolderName}/${monthFolder}/${input.finalName}.pdf`,
     webViewLink: file.webViewLink,
   };
 }

@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Check, ExternalLink, FileText, Loader2, PlusCircle, Search } from "lucide-react";
 import { RowTasksTable, type Enriched } from "@/components/RowTasksTable";
+import { CreatedInvoices, type CreatedInvoice } from "@/components/admin/CreatedInvoices";
 
 type Created = {
   id: string;
@@ -27,6 +28,7 @@ const keyOf = (r: Enriched) => `${r.month}|${r.accountCurrency}|${r.rowNumber}`;
  */
 export function AdminClient() {
   const [items, setItems] = useState<Enriched[] | null>(null);
+  const [created, setCreated] = useState<CreatedInvoice[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -46,8 +48,12 @@ export function AdminClient() {
         setItems([]);
         return;
       }
-      const payload = (await res.json()) as { items: Enriched[] };
+      const payload = (await res.json()) as {
+        items: Enriched[];
+        created?: CreatedInvoice[];
+      };
       setItems(payload.items);
+      setCreated(payload.created ?? []);
     } catch (e) {
       setError((e as Error).message);
       setItems([]);
@@ -57,6 +63,17 @@ export function AdminClient() {
   useEffect(() => {
     void reload();
   }, []);
+
+  // Combien de lignes restent à créer pour chaque débiteur — sert au
+  // dialogue d'édition (« 11 autres lignes en attente »).
+  const pendingByKey = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const it of items ?? []) {
+      if (!it.creditorKey) continue;
+      map.set(it.creditorKey, (map.get(it.creditorKey) ?? 0) + 1);
+    }
+    return map;
+  }, [items]);
 
   /** Génère l'aperçu dans un nouvel onglet, sans rien écrire en base. */
   async function generate(r: Enriched) {
@@ -222,6 +239,18 @@ export function AdminClient() {
                 )}
               </div>
             );
+          }}
+        />
+      )}
+
+      {items !== null && (
+        <CreatedInvoices
+          rows={created}
+          pendingByKey={pendingByKey}
+          onChanged={async (message) => {
+            setNotice(message);
+            setError(null);
+            await reload();
           }}
         />
       )}

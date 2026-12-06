@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createSelfInvoice } from "@/lib/a-creer";
-import { listAllRowAssignments } from "@/lib/db";
+import { listAllRowAssignments, listSelfInvoices } from "@/lib/db";
 import { isAdmin } from "@/lib/require-admin";
 import type { AccountCurrency } from "@/lib/types";
 import { enrichAssignments } from "@/lib/row-assignment-cascade";
@@ -26,9 +26,12 @@ export async function GET() {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   try {
-    const rows = await listAllRowAssignments({ assignee: "a_creer" });
+    const [rows, created] = await Promise.all([
+      listAllRowAssignments({ assignee: "a_creer" }),
+      listSelfInvoices(200),
+    ]);
     const items = (await enrichAssignments(rows)).filter((r) => !r.matchedCreditor);
-    return NextResponse.json({ items });
+    return NextResponse.json({ items, created });
   } catch (e) {
     console.error("GET /api/admin/a-creer failed", e);
     return NextResponse.json(

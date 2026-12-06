@@ -1,0 +1,389 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { AlertTriangle, Check, ExternalLink, Loader2, Pencil, X } from "lucide-react";
+
+const TH =
+  "px-4 py-2.5 text-left text-[10px] uppercase tracking-wider text-muted font-medium whitespace-nowrap";
+const TD = "px-4 py-3";
+
+export type CreatedInvoice = {
+  id: string;
+  creditor: string | null;
+  amount: number | null;
+  currency: string | null;
+  invoiceDate: string | null;
+  accountCurrency: string;
+  excelRowMatched: number | null;
+  finalName: string | null;
+  drivePath: string | null;
+  status: string;
+  number: string | null;
+  description: string | null;
+  hasLogo: boolean;
+  creditorKey: string | null;
+  label: string | null;
+};
+
+function swissDate(iso: string | null): string {
+  if (!iso) return "";
+  const [y, m, d] = iso.split("-");
+  if (!y || !m || !d) return iso;
+  return `${d}.${m}.${y.slice(2)}`;
+}
+
+function money(amount: number | null, currency: string | null): string {
+  if (amount == null) return "";
+  const n = new Intl.NumberFormat("fr-CH", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(amount);
+  return `${n} ${currency ?? ""}`.trim();
+}
+
+/**
+ * Factures déjà reconstituées. On peut y corriger le logo, la description
+ * et le montant — le PDF et le fichier Drive sont régénérés à l'enregistrement.
+ */
+export function CreatedInvoices({
+  rows,
+  pendingByKey,
+  onChanged,
+}: {
+  rows: CreatedInvoice[];
+  /** Nombre de lignes encore à créer, par clé de débiteur. */
+  pendingByKey: Map<string, number>;
+  onChanged: (message: string) => Promise<void>;
+}) {
+  const [editing, setEditing] = useState<CreatedInvoice | null>(null);
+
+  return (
+    <section className="card overflow-hidden">
+      <div className="px-5 py-3 border-b border-border flex items-center gap-2">
+        <Check size={16} className="text-ok" />
+        <div className="text-[13px] font-medium">Factures créées</div>
+        <span className="text-[11px] text-muted ml-2">
+          {rows.length} facture{rows.length > 1 ? "s" : ""}
+        </span>
+        <span className="text-[11px] text-muted ml-auto">
+          Logo, description et montant modifiables — le PDF est régénéré.
+        </span>
+      </div>
+
+      {rows.length === 0 ? (
+        <div className="px-5 py-8 text-center text-muted text-[12px] italic">
+          Aucune facture créée pour l’instant.
+        </div>
+      ) : (
+        <table className="w-full text-[13px] border-collapse">
+          <thead className="border-b border-border">
+            <tr>
+              <th className={`${TH} w-40`}>N°</th>
+              <th className={`${TH} w-28`}>Date</th>
+              <th className={TH}>Débiteur</th>
+              <th className={TH}>Description</th>
+              <th className={`${TH} text-right w-36`}>Montant</th>
+              <th className={`${TH} w-[190px]`}></th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id} className="border-b border-border/40 last:border-b-0 hover:bg-panel2">
+                <td className={`${TD} text-muted font-mono text-[12px]`}>{r.number ?? "—"}</td>
+                <td className={`${TD} tabular-nums whitespace-nowrap`}>
+                  {swissDate(r.invoiceDate)}
+                </td>
+                <td className={`${TD} max-w-[240px]`}>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="truncate" title={r.creditor ?? undefined}>
+                      {r.creditor ?? "—"}
+                    </span>
+                    {!r.hasLogo && (
+                      <span
+                        className="text-[9px] text-muted border border-border rounded px-1 py-0.5 shrink-0"
+                        title="Aucun logo sur cette facture"
+                      >
+                        sans logo
+                      </span>
+                    )}
+                    {!r.drivePath && (
+                      <span title="Pas sur Drive">
+                        <AlertTriangle size={11} className="text-warn shrink-0" />
+                      </span>
+                    )}
+                  </div>
+                </td>
+                <td className={`${TD} max-w-[320px] truncate`} title={r.description ?? undefined}>
+                  {r.description ?? "—"}
+                </td>
+                <td className={`${TD} text-right tabular-nums whitespace-nowrap font-medium`}>
+                  {money(r.amount, r.currency)}
+                </td>
+                <td className={`${TD} text-right`}>
+                  <div className="flex items-center justify-end gap-1.5">
+                    <button
+                      onClick={() =>
+                        window.open(`/api/invoices/${r.id}/pdf?v=${Date.now()}`, "_blank")
+                      }
+                      className="btn !py-1 !px-2 text-[12px]"
+                      title="Ouvrir le PDF"
+                    >
+                      <ExternalLink size={12} /> PDF
+                    </button>
+                    <button
+                      onClick={() => setEditing(r)}
+                      className="btn !py-1 !px-2 text-[12px]"
+                      title="Modifier le logo, la description ou le montant"
+                    >
+                      <Pencil size={12} /> Modifier
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      {editing && (
+        <EditDialog
+          invoice={editing}
+          pendingCount={editing.creditorKey ? pendingByKey.get(editing.creditorKey) ?? 0 : 0}
+          onClose={() => setEditing(null)}
+          onSaved={async (message) => {
+            setEditing(null);
+            await onChanged(message);
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+function EditDialog({
+  invoice,
+  pendingCount,
+  onClose,
+  onSaved,
+}: {
+  invoice: CreatedInvoice;
+  pendingCount: number;
+  onClose: () => void;
+  onSaved: (message: string) => Promise<void>;
+}) {
+  const [amount, setAmount] = useState(invoice.amount != null ? String(invoice.amount) : "");
+  const [description, setDescription] = useState(invoice.description ?? "");
+  const [logo, setLogo] = useState<{ b64: string; mime: string; preview: string } | null>(null);
+  const [removeLogo, setRemoveLogo] = useState(false);
+  const [saveAsDefault, setSaveAsDefault] = useState(pendingCount > 0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose, busy]);
+
+  async function pickLogo(file: File | null) {
+    setError(null);
+    if (!file) return;
+    if (!/^image\/(png|jpe?g)$/i.test(file.type)) {
+      setError("PNG ou JPEG attendu.");
+      return;
+    }
+    if (file.size > 400 * 1024) {
+      setError("Logo trop lourd (max 400 ko).");
+      return;
+    }
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result));
+      fr.onerror = () => reject(new Error("Lecture du fichier impossible."));
+      fr.readAsDataURL(file);
+    });
+    const comma = dataUrl.indexOf(",");
+    setLogo({ b64: dataUrl.slice(comma + 1), mime: file.type, preview: dataUrl });
+    setRemoveLogo(false);
+  }
+
+  async function save() {
+    setBusy(true);
+    setError(null);
+    try {
+      const body: Record<string, unknown> = { id: invoice.id, saveAsDefault };
+      body.description = description;
+      if (amount.trim() !== "") {
+        const n = Number(amount.replace(",", "."));
+        if (!Number.isFinite(n) || n <= 0) {
+          setError("Montant invalide.");
+          setBusy(false);
+          return;
+        }
+        body.amount = n;
+      }
+      if (logo) body.logo = { b64: logo.b64, mime: logo.mime };
+      else if (removeLogo) body.logo = null;
+
+      const res = await fetch("/api/admin/a-creer/edit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const payload = (await res.json().catch(() => ({}))) as {
+        message?: string;
+        number?: string;
+        uploadedToDrive?: boolean;
+        uploadReason?: string;
+      };
+      if (!res.ok) {
+        setError(payload.message ?? `Enregistrement impossible (HTTP ${res.status}).`);
+        return;
+      }
+      const where = payload.uploadedToDrive
+        ? "PDF et Drive mis à jour"
+        : `PDF mis à jour, Drive inchangé${payload.uploadReason ? ` (${payload.uploadReason})` : ""}`;
+      await onSaved(`Facture ${payload.number ?? invoice.id} modifiée — ${where}.`);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const creditor = invoice.creditor ?? invoice.label ?? "ce débiteur";
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4"
+      onClick={() => !busy && onClose()}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        className="card w-full max-w-lg p-5 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-[14px] font-medium">Modifier la facture</div>
+            <div className="text-[11.5px] text-muted mt-0.5 truncate">
+              {invoice.number} · {creditor}
+            </div>
+          </div>
+          <button onClick={onClose} className="text-muted hover:text-text" title="Fermer">
+            <X size={16} />
+          </button>
+        </div>
+
+        <label className="block space-y-1">
+          <span className="text-[11px] text-muted">Montant ({invoice.currency ?? "—"})</span>
+          <input
+            type="text"
+            inputMode="decimal"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            className="input w-full"
+            placeholder="0.00"
+          />
+        </label>
+
+        <label className="block space-y-1">
+          <span className="text-[11px] text-muted">Description affichée sur la facture</span>
+          <input
+            type="text"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            className="input w-full"
+            placeholder="Usage — August 2026"
+          />
+        </label>
+
+        <div className="space-y-2">
+          <div className="text-[11px] text-muted">Logo</div>
+          <div className="flex items-center gap-3">
+            <div className="w-14 h-14 rounded-lg border border-border bg-panel2 flex items-center justify-center overflow-hidden shrink-0">
+              {logo ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={logo.preview} alt="logo" className="max-w-full max-h-full object-contain" />
+              ) : (
+                <span className="text-[9px] text-muted text-center px-1 leading-tight">
+                  {removeLogo || !invoice.hasLogo ? "aucun" : "logo actuel"}
+                </span>
+              )}
+            </div>
+            <div className="flex-1 min-w-0 space-y-1.5">
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/png,image/jpeg"
+                className="hidden"
+                onChange={(e) => void pickLogo(e.target.files?.[0] ?? null)}
+              />
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                className="btn !py-1 !px-2 text-[12px]"
+              >
+                Choisir une image
+              </button>
+              <div className="text-[10.5px] text-muted">PNG ou JPEG, 400 ko max.</div>
+            </div>
+          </div>
+          {(invoice.hasLogo || logo) && (
+            <label className="flex items-center gap-2 text-[12px] text-muted cursor-pointer">
+              <input
+                type="checkbox"
+                checked={removeLogo}
+                onChange={(e) => {
+                  setRemoveLogo(e.target.checked);
+                  if (e.target.checked) setLogo(null);
+                }}
+              />
+              Retirer le logo de cette facture
+            </label>
+          )}
+        </div>
+
+        <label className="flex items-start gap-2 cursor-pointer rounded-lg border border-border bg-panel2/50 p-3">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={saveAsDefault}
+            onChange={(e) => setSaveAsDefault(e.target.checked)}
+          />
+          <span className="text-[12px] leading-snug">
+            <span className="font-medium">Reprendre pour {creditor}</span>
+            <span className="block text-muted text-[11.5px] mt-0.5">
+              Le logo et la description seront appliqués par défaut aux prochaines lignes
+              de ce débiteur
+              {pendingCount > 0
+                ? ` — ${pendingCount} ligne${pendingCount > 1 ? "s" : ""} déjà en attente dans la liste.`
+                : "."}
+              {" "}Le montant n’est jamais repris.
+            </span>
+          </span>
+        </label>
+
+        {error && (
+          <div className="text-[12px] text-err border border-err/40 bg-err/10 rounded-lg px-3 py-2">
+            {error}
+          </div>
+        )}
+
+        <div className="flex items-center justify-end gap-2 pt-1">
+          <button onClick={onClose} className="btn" disabled={busy}>
+            Annuler
+          </button>
+          <button onClick={() => void save()} className="btn btn-primary" disabled={busy}>
+            {busy ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
+            Enregistrer
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

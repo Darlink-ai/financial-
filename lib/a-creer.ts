@@ -8,16 +8,28 @@
  *   2. `createSelfInvoice` — reprend le même PDF (déterministe), crée la
  *      facture, la classe, l'envoie sur Drive et la passe en `matched`.
  *      Appelée seulement quand l'utilisateur a validé.
+ *
+ * Puis `editSelfInvoice` : une fois la facture créée, on peut corriger le
+ * logo, la description et le montant. Le logo et la description peuvent
+ * être mémorisés par débiteur (`merchant_defaults`) pour être repris
+ * automatiquement sur les lignes suivantes du même marchand. Le montant,
+ * lui, reste propre à chaque facture.
  */
 
 import { classifyAgainstMappings } from "./auto-classify";
 import { uploadMatchedInvoiceToDrive } from "./auto-process";
+import { merchantKey } from "./creditor-key";
 import {
   getAllMappings,
   getExcelSheet,
   getInvoiceWithAttachment,
+  getMerchantDefault,
+  getSelfInvoiceMeta,
   insertIncomingInvoice,
+  replaceInvoiceAttachment,
+  setSelfInvoiceMeta,
   updateInvoice,
+  upsertMerchantDefault,
 } from "./db";
 import { parseDate } from "./excel-match";
 import {
@@ -27,13 +39,14 @@ import {
   shortDescription,
 } from "./excel-row-display";
 import { buildFinalName, dateInStatementMonth } from "./format";
-import type { AccountCurrency } from "./types";
 import { resolveMerchant, type Merchant } from "./merchants";
 import {
   buildSelfInvoicePdf,
   fetchMerchantLogo,
   type LogoImage,
 } from "./self-invoice";
+import type { AccountCurrency } from "./types";
+import { replaceInvoiceOnDrive } from "./upload-to-drive";
 
 export type ToCreateRow = {
   month: string;
@@ -93,6 +106,30 @@ function lineDescription(row: ToCreateRow): string {
   return `Usage — ${monthLabel(row.dateIso)}`;
 }
 
+function defaultDescriptionFor(invoiceDate: string | null): string {
+  if (!invoiceDate) return "Usage";
+  return `Usage — ${monthLabel(invoiceDate)}`;
+}
+
+/**
+ * Un modèle de débiteur ne doit pas figer le mois : « Usage — August 2026 »
+ * devient « Usage — {month} » et sera recalculé pour chaque nouvelle ligne.
+ * Toute autre description (« Credit », « Platform fees »…) est gardée telle
+ * quelle.
+ */
+const MONTH_TOKEN = "{month}";
+
+function toDefaultTemplate(description: string | null, invoiceDate: string | null): string | null {
+  const d = (description ?? "").trim();
+  if (!d) return null;
+  if (d === defaultDescriptionFor(invoiceDate)) return `Usage — ${MONTH_TOKEN}`;
+  return d;
+}
+
+function fromDefaultTemplate(template: string, dateIso: string): string {
+  return template.split(MONTH_TOKEN).join(monthLabel(dateIso));
+}
+
 export function selfInvoiceNumber(row: ToCreateRow): string {
   return `INV-${row.month.replace("-", "")}-${String(row.rowNumber).padStart(3, "0")}`;
 }
@@ -101,17 +138,53 @@ export function selfInvoiceId(row: ToCreateRow): string {
   return `inv-self-${row.month}-${row.accountCurrency}-${row.rowNumber}`;
 }
 
+function decodeLogo(b64: string | null, mime: string | null): LogoImage | null {
+  if (!b64) return null;
+  try {
+    const data = new Uint8Array(Buffer.from(b64, "base64"));
+    if (data.length < 64) return null;
+    return { data, kind: (mime ?? "").includes("png") ? "png" : "jpg" };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Logo effectif d'une facture : surcharge propre → modèle du débiteur →
+ * recherche sur le domaine. `disabled` court-circuite tout.
+ */
+async function resolveLogo(opts: {
+  ownB64: string | null;
+  ownMime: string | null;
+  ownDisabled: boolean;
+  fallback: { logoB64: string | null; logoMime: string | null; logoDisabled: boolean } | null;
+  domain: string | null;
+}): Promise<LogoImage | null> {
+  if (opts.ownDisabled) return null;
+  const own = decodeLogo(opts.ownB64, opts.ownMime);
+  if (own) return own;
+
+  if (opts.fallback) {
+    if (opts.fallback.logoDisabled) return null;
+    const dflt = decodeLogo(opts.fallback.logoB64, opts.fallback.logoMime);
+    if (dflt) return dflt;
+  }
+  if (opts.domain) return await fetchMerchantLogo(opts.domain);
+  return null;
+}
+
 export type BuiltSelfInvoice = {
   row: ToCreateRow;
   merchant: Merchant;
   logo: LogoImage | null;
+  /** Clé de regroupement du débiteur (libellé du relevé normalisé). */
+  creditorKey: string;
   number: string;
   description: string;
   pdf: Uint8Array;
 };
 
-/** Génère le PDF sans rien persister. Déterministe : le même appel produit
- *  le même octet-à-octet (sauf logo distant qui peut changer de version). */
+/** Génère le PDF sans rien persister. */
 export async function buildSelfInvoice(
   month: string,
   accountCurrency: AccountCurrency,
@@ -120,10 +193,21 @@ export async function buildSelfInvoice(
   const row = await loadToCreateRow(month, accountCurrency, rowNumber);
   if (!row) return null;
 
+  const creditorKey = merchantKey(row.label || row.description);
+  const defaults = await getMerchantDefault(creditorKey);
   const merchant = await resolveMerchant(row.label || row.description);
-  const logo = merchant.domain ? await fetchMerchantLogo(merchant.domain) : null;
+  const logo = await resolveLogo({
+    ownB64: null,
+    ownMime: null,
+    ownDisabled: false,
+    fallback: defaults,
+    domain: merchant.domain,
+  });
+
   const number = selfInvoiceNumber(row);
-  const description = lineDescription(row);
+  const description = defaults?.description?.trim()
+    ? fromDefaultTemplate(defaults.description, row.dateIso)
+    : lineDescription(row);
 
   const pdf = await buildSelfInvoicePdf({
     merchant,
@@ -135,7 +219,7 @@ export async function buildSelfInvoice(
     description,
   });
 
-  return { row, merchant, logo, number, description, pdf };
+  return { row, merchant, logo, creditorKey, number, description, pdf };
 }
 
 export type CreatedSelfInvoice = {
@@ -164,7 +248,7 @@ export async function createSelfInvoice(
   const built = await buildSelfInvoice(month, accountCurrency, rowNumber);
   if (!built) return null;
 
-  const { row, merchant, number, pdf } = built;
+  const { row, merchant, number, pdf, creditorKey, description } = built;
   const id = selfInvoiceId(row);
 
   const existing = await getInvoiceWithAttachment(id).catch(() => null);
@@ -224,7 +308,19 @@ export async function createSelfInvoice(
     excelRowMatched: row.rowNumber,
   });
 
-  // 3. Drive + passage en `matched` (best effort : une facture sans Drive
+  // 3. Mémorise le contexte (débiteur, domaine) pour pouvoir régénérer plus tard.
+  await setSelfInvoiceMeta(id, {
+    creditorKey,
+    label: row.label,
+    domain: merchant.domain,
+    description,
+    logoB64: null,
+    logoMime: null,
+    logoDisabled: false,
+    logoPresent: built.logo != null,
+  });
+
+  // 4. Drive + passage en `matched` (best effort : une facture sans Drive
   //    reste valable, elle est juste moins pratique à retrouver).
   let uploadedToDrive = false;
   let drivePath: string | null = null;
@@ -252,6 +348,207 @@ export async function createSelfInvoice(
     finalName,
     uploadedToDrive,
     drivePath: drivePath ?? final?.drivePath ?? null,
+    uploadReason,
+  };
+}
+
+export type EditSelfInvoiceInput = {
+  /** undefined = inchangé. */
+  amount?: number | null;
+  description?: string | null;
+  /** undefined = inchangé, null = retirer le logo. */
+  logo?: { b64: string; mime: string } | null;
+  /** Mémorise logo + description comme modèle du débiteur. */
+  saveAsDefault?: boolean;
+};
+
+export type EditedSelfInvoice = {
+  id: string;
+  number: string;
+  creditor: string | null;
+  amount: number | null;
+  description: string | null;
+  hasLogo: boolean;
+  creditorKey: string | null;
+  uploadedToDrive: boolean;
+  drivePath: string | null;
+  uploadReason?: string;
+};
+
+/**
+ * Corrige une facture déjà créée : montant, description, logo.
+ * Régénère le PDF, remplace l'attachement et réécrit le fichier Drive.
+ */
+export async function editSelfInvoice(
+  id: string,
+  input: EditSelfInvoiceInput,
+): Promise<EditedSelfInvoice | null> {
+  const data = await getInvoiceWithAttachment(id).catch(() => null);
+  if (!data) return null;
+  const invoice = data.invoice;
+
+  const meta = await getSelfInvoiceMeta(id);
+  const creditorKey =
+    meta.creditorKey ?? merchantKey(meta.label ?? invoice.creditor ?? "");
+  if (!creditorKey) return null;
+
+  // Montant : validé, et seulement s'il change vraiment.
+  if (input.amount !== undefined && input.amount !== null) {
+    if (!Number.isFinite(input.amount) || input.amount <= 0) {
+      throw new Error("Montant invalide.");
+    }
+    await updateInvoice(id, { amount: Math.round(input.amount * 100) / 100 });
+  }
+
+  // Description.
+  const description =
+    input.description !== undefined
+      ? (input.description ?? "").trim() || null
+      : meta.description;
+
+  // Logo : undefined = inchangé, null = retiré, objet = nouveau logo.
+  let logoB64 = meta.logoB64;
+  let logoMime = meta.logoMime;
+  let logoDisabled = meta.logoDisabled;
+  if (input.logo !== undefined) {
+    logoB64 = input.logo?.b64 ?? null;
+    logoMime = input.logo?.mime ?? null;
+    logoDisabled = input.logo == null;
+  }
+
+  await setSelfInvoiceMeta(id, {
+    ...meta,
+    creditorKey,
+    description,
+    logoB64,
+    logoMime,
+    logoDisabled,
+  });
+
+  if (input.saveAsDefault) {
+    await upsertMerchantDefault({
+      creditorKey,
+      creditorName: invoice.creditor,
+      // `undefined` = on garde la valeur existante du modèle.
+      description:
+        input.description !== undefined
+          ? toDefaultTemplate(description, invoice.invoiceDate)
+          : undefined,
+      logoB64: input.logo !== undefined ? logoB64 : undefined,
+      logoMime: input.logo !== undefined ? logoMime : undefined,
+      logoDisabled: input.logo !== undefined ? logoDisabled : undefined,
+    });
+  }
+
+  const regenerated = await regenerateSelfInvoice(id, meta.domain);
+  if (!regenerated) return null;
+
+  return {
+    id,
+    number: regenerated.number,
+    creditor: invoice.creditor,
+    amount: regenerated.amount,
+    description,
+    hasLogo: regenerated.logoPresent,
+    creditorKey,
+    uploadedToDrive: regenerated.uploadedToDrive,
+    drivePath: regenerated.drivePath,
+    uploadReason: regenerated.uploadReason,
+  };
+}
+
+/**
+ * Régénère le PDF d'une facture reconstituée depuis son état en base
+ * (montant, description, logo effectifs), puis réécrit Drive.
+ */
+export async function regenerateSelfInvoice(
+  id: string,
+  knownDomain?: string | null,
+): Promise<{
+  pdf: Uint8Array;
+  number: string;
+  amount: number | null;
+  logoPresent: boolean;
+  uploadedToDrive: boolean;
+  drivePath: string | null;
+  uploadReason?: string;
+} | null> {
+  const data = await getInvoiceWithAttachment(id).catch(() => null);
+  if (!data) return null;
+  const invoice = data.invoice;
+
+  const meta = await getSelfInvoiceMeta(id);
+  const creditorKey =
+    meta.creditorKey ?? merchantKey(meta.label ?? invoice.creditor ?? "");
+  const defaults = creditorKey ? await getMerchantDefault(creditorKey) : null;
+  const domain = knownDomain ?? meta.domain ?? null;
+
+  const number =
+    invoice.attachment?.name?.replace(/\.pdf$/i, "") ??
+    `INV-${(invoice.invoiceDate ?? "").replace(/-/g, "")}`;
+  const description = meta.description?.trim() || defaultDescriptionFor(invoice.invoiceDate);
+
+  const logo = await resolveLogo({
+    ownB64: meta.logoB64,
+    ownMime: meta.logoMime,
+    ownDisabled: meta.logoDisabled,
+    fallback: defaults,
+    domain,
+  });
+
+  const pdf = await buildSelfInvoicePdf({
+    merchant: { name: invoice.creditor ?? meta.label ?? "Supplier", domain },
+    logo,
+    number,
+    dateIso: invoice.invoiceDate ?? `${(invoice.receivedAt ?? "").slice(0, 10)}`,
+    amount: invoice.amount ?? 0,
+    currency: invoice.currency ?? invoice.accountCurrency,
+    description,
+  });
+
+  await setSelfInvoiceMeta(id, { ...meta, creditorKey, logoPresent: logo != null });
+
+  const b64 = Buffer.from(pdf).toString("base64");
+  await replaceInvoiceAttachment(id, {
+    b64,
+    sizeBytes: pdf.length,
+    name: `${number}.pdf`,
+    pages: 1,
+  });
+
+  let uploadedToDrive = false;
+  let drivePath = invoice.drivePath;
+  let uploadReason: string | undefined;
+  if (invoice.finalName && invoice.folderCode && invoice.folderLabel && invoice.invoiceDate) {
+    try {
+      const up = await replaceInvoiceOnDrive({
+        pdfBuffer: Buffer.from(pdf),
+        finalName: invoice.finalName,
+        invoiceDateIso: invoice.invoiceDate,
+        folderCode: invoice.folderCode,
+        folderLabel: invoice.folderLabel,
+      });
+      if (up) {
+        uploadedToDrive = true;
+        drivePath = up.drivePath;
+        await updateInvoice(id, { drivePath: up.drivePath, status: "matched" });
+      } else {
+        uploadReason = "drive_not_configured";
+      }
+    } catch (e) {
+      uploadReason = (e as Error).message;
+    }
+  } else {
+    uploadReason = "incomplete_classification";
+  }
+
+  return {
+    pdf,
+    number,
+    amount: invoice.amount,
+    logoPresent: logo != null,
+    uploadedToDrive,
+    drivePath,
     uploadReason,
   };
 }
