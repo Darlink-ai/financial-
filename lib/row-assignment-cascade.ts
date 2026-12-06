@@ -190,21 +190,25 @@ export async function enrichAssignments(
   }>,
 ): Promise<RowAssignmentEnriched[]> {
   if (assignments.length === 0) return [];
-  // Tous les relevés utiles en parallèle (un aller-retour chacun vers la
-  // base, qui est loin de Vercel) : les lire un par un faisait dépasser 60 s.
+  // Relevés lus SHEET_READERS à la fois : un par un, la page dépassait 60 s ;
+  // tous d'un coup (deux listes en parallèle = 30+ requêtes pour 10
+  // connexions), le client Postgres se figeait et la page tournait sans fin.
   const keys = [...new Set(assignments.map((a) => `${a.month}|${a.accountCurrency}`))];
   const cache = new Map<string, { sheet: StoredExcelSheet; cols: SheetColumns } | null>();
-  const [, matched] = await Promise.all([
-    Promise.all(
-      keys.map(async (k) => {
+  // Seules les factures validées comptent : pas besoin de tout l'état.
+  const matched = await listMatchedRowKeys();
+  const SHEET_READERS = 3;
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(SHEET_READERS, keys.length) }, async () => {
+      while (next < keys.length) {
+        const k = keys[next++];
         const [month, currency] = k.split("|");
         const sheet = await getExcelSheet(month, currency);
         cache.set(k, sheet ? { sheet, cols: columnsOf(sheet) } : null);
-      }),
-    ),
-    // Seules les factures validées comptent : pas besoin de tout l'état.
-    listMatchedRowKeys(),
-  ]);
+      }
+    }),
+  );
   const matchedBy = new Map<string, string>();
   for (const m of matched) {
     const k = `${m.month}|${m.accountCurrency}|${m.row}`;
