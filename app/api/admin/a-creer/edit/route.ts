@@ -34,6 +34,7 @@ export async function POST(req: Request) {
     logo?: { b64?: string; mime?: string } | null;
     saveAsDefault?: boolean;
     applyToExisting?: boolean;
+    applyAmount?: boolean;
   };
 
   const id = typeof body.id === "string" ? body.id : "";
@@ -89,6 +90,7 @@ export async function POST(req: Request) {
       // Appliquer aux autres implique de mémoriser le modèle.
       saveAsDefault: body.saveAsDefault === true || applyToExisting,
       applyToExisting,
+      applyAmount: body.applyAmount === true,
     });
     if (!edited) {
       return NextResponse.json({ error: "not_found" }, { status: 404 });

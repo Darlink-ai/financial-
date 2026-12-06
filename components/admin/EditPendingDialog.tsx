@@ -33,6 +33,7 @@ export function EditPendingDialog({
   const [hasLogo, setHasLogo] = useState(false);
   const [logo, setLogo] = useState<{ b64: string; mime: string; preview: string } | null>(null);
   const [removeLogo, setRemoveLogo] = useState(false);
+  const [applyAmount, setApplyAmount] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -104,6 +105,7 @@ export function EditPendingDialog({
         row: rowNumber,
         description,
         applyToDebtor,
+        applyAmount,
       };
       if (amount.trim() !== "") {
         const n = Number(amount.replace(",", "."));
@@ -237,6 +239,18 @@ export function EditPendingDialog({
             </div>
           )}
 
+          {siblingCount > 0 && (
+            <label className="flex items-center gap-2 text-[12px] text-muted cursor-pointer">
+              <input
+                type="checkbox"
+                checked={applyAmount}
+                onChange={(e) => setApplyAmount(e.target.checked)}
+              />
+              Inclure le montant{amount.trim() ? ` (${amount} ${currency})` : ""} dans
+              l’application aux autres lignes
+            </label>
+          )}
+
           <div className="flex items-center justify-end gap-2 pt-1 flex-wrap">
             <button onClick={onClose} className="btn" disabled={busy}>
               Annuler
@@ -246,7 +260,7 @@ export function EditPendingDialog({
                 onClick={() => void save(true)}
                 className="btn"
                 disabled={busy}
-                title="Enregistrer et appliquer le logo + la description à toutes les lignes en attente de ce débiteur"
+                title="Enregistrer et appliquer à toutes les lignes en attente de ce débiteur"
               >
                 <Layers size={13} />
                 Appliquer aux {siblingCount} autre{siblingCount > 1 ? "s" : ""}

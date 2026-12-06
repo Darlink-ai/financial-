@@ -209,6 +209,7 @@ function EditDialog({
   const [logo, setLogo] = useState<{ b64: string; mime: string; preview: string } | null>(null);
   const [removeLogo, setRemoveLogo] = useState(false);
   const [saveAsDefault, setSaveAsDefault] = useState(pendingCount > 0);
+  const [applyAmountOnExisting, setApplyAmountOnExisting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -244,6 +245,7 @@ function EditDialog({
         // Appliquer aux autres implique de mémoriser le modèle.
         saveAsDefault: applyAll ? true : saveAsDefault,
         applyToExisting: applyAll,
+        applyAmount: applyAll ? applyAmountOnExisting : false,
       };
       body.description = description;
       if (amount.trim() !== "") {
@@ -413,6 +415,16 @@ function EditDialog({
           <button onClick={onClose} className="btn" disabled={busy}>
             Annuler
           </button>
+          {siblingCount > 0 && (
+            <label className="flex items-center gap-2 text-[12px] text-muted cursor-pointer mr-auto">
+              <input
+                type="checkbox"
+                checked={applyAmountOnExisting}
+                onChange={(e) => setApplyAmountOnExisting(e.target.checked)}
+              />
+              Inclure le montant
+            </label>
+          )}
           {siblingCount > 0 && (
             <button
               onClick={() => void save(true)}

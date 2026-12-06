@@ -32,6 +32,7 @@ export async function POST(req: Request) {
     description?: string | null;
     logo?: { b64?: string; mime?: string } | null;
     applyToDebtor?: boolean;
+    applyAmount?: boolean;
   };
 
   const month = body.month ?? "";
@@ -81,6 +82,7 @@ export async function POST(req: Request) {
       description: body.description === undefined ? undefined : body.description,
       logo,
       applyToDebtor: body.applyToDebtor === true,
+      applyAmount: body.applyAmount !== false,
     });
     if (!edited) {
       return NextResponse.json(

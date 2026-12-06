@@ -389,6 +389,8 @@ export type EditPendingRowInput = {
   logo?: { b64: string; mime: string } | null;
   /** Mémorise logo + description comme modèle du débiteur. */
   applyToDebtor?: boolean;
+  /** Propage aussi le montant aux autres lignes du débiteur (défaut : oui). */
+  applyAmount?: boolean;
 };
 
 export type EditedPendingRow = {
@@ -430,19 +432,22 @@ export async function editPendingRow(
 
   let appliedTo = 0;
   if (input.applyToDebtor) {
+    const template =
+      input.description !== undefined
+        ? toDefaultTemplate(override.description, row.dateIso)
+        : null;
+
+    // Modèle du débiteur : repris par les lignes qui n'ont pas de surcharge.
     await upsertMerchantDefault({
       creditorKey,
-      description:
-        input.description !== undefined
-          ? toDefaultTemplate(override.description, row.dateIso)
-          : undefined,
+      description: template,
       logoB64: input.logo !== undefined ? override.logoB64 : undefined,
       logoMime: input.logo !== undefined ? override.logoMime : undefined,
       logoDisabled: input.logo !== undefined ? override.logoDisabled : undefined,
     });
-    // Les autres lignes n'ont pas besoin d'être écrites : sans surcharge
-    // propre, elles reprennent le modèle au moment de la génération.
-    appliedTo = (await listAllRowAssignments({ assignee: "a_creer" })).filter(
+
+    const includeAmount = input.applyAmount !== false && override.amount != null;
+    const siblings = (await listAllRowAssignments({ assignee: "a_creer" })).filter(
       (a) =>
         a.creditorKey === creditorKey &&
         !(
@@ -450,7 +455,25 @@ export async function editPendingRow(
           a.accountCurrency === accountCurrency &&
           a.rowNumber === rowNumber
         ),
-    ).length;
+    );
+
+    // Chaque ligne reçoit sa surcharge propre : la description est
+    // recalculée avec SON mois, le montant est repris tel quel.
+    for (const sib of siblings) {
+      const patch: Partial<RowSelfOverride> = {
+        description: template
+          ? fromDefaultTemplate(template, `${sib.month}-01`)
+          : null,
+      };
+      if (input.logo !== undefined) {
+        patch.logoB64 = override.logoB64;
+        patch.logoMime = override.logoMime;
+        patch.logoDisabled = override.logoDisabled;
+      }
+      if (includeAmount) patch.amount = override.amount;
+      await setRowSelfOverride(sib.month, sib.accountCurrency, sib.rowNumber, patch);
+    }
+    appliedTo = siblings.length;
   }
 
   return {
@@ -473,6 +496,8 @@ export type EditSelfInvoiceInput = {
   saveAsDefault?: boolean;
   /** Applique aussi le modèle à toutes les factures déjà créées du débiteur. */
   applyToExisting?: boolean;
+  /** Propage aussi le montant aux autres factures (défaut : non). */
+  applyAmount?: boolean;
 };
 
 export type EditedSelfInvoice = {
@@ -574,6 +599,7 @@ export async function editSelfInvoice(
         logoB64,
         logoMime,
         logoDisabled,
+        amount: input.applyAmount === true ? invoice.amount : null,
       })
     : { updated: 0, failed: 0, capped: false };
 
@@ -612,6 +638,8 @@ export async function applyMerchantDefaultsToInvoices(opts: {
   logoB64: string | null;
   logoMime: string | null;
   logoDisabled: boolean;
+  /** Montant à réécrire partout (null = on garde celui de chaque facture). */
+  amount?: number | null;
   limit?: number;
 }): Promise<{ updated: number; failed: number; capped: boolean }> {
   const limit = opts.limit ?? APPLY_BATCH_LIMIT;
@@ -627,6 +655,9 @@ export async function applyMerchantDefaultsToInvoices(opts: {
   for (const t of targets.slice(0, limit)) {
     try {
       const meta = await getSelfInvoiceMeta(t.id);
+      if (opts.amount != null && opts.amount > 0) {
+        await updateInvoice(t.id, { amount: opts.amount });
+      }
       const description =
         template && t.invoiceDate
           ? fromDefaultTemplate(template, t.invoiceDate)
