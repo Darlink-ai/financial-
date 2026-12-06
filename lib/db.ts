@@ -1460,6 +1460,9 @@ export async function getRowAssignmentsForSheet(
   month: string,
   accountCurrency: string,
 ): Promise<RowAssignment[]> {
+  // La colonne self_invoice est créée à la volée : on s'assure qu'elle
+  // existe avant de la sélectionner.
+  await ensureSelfInvoiceSchema();
   const sql = client();
   const rows = await sql<RawRowAssignment[]>`
     SELECT month, account_currency, row_number, assignee, creditor_key,
@@ -1494,6 +1497,7 @@ export async function listMatchedRowKeys(): Promise<
 export async function listAllRowAssignments(opts: {
   assignee?: RowAssignee;
 }): Promise<RowAssignment[]> {
+  await ensureSelfInvoiceSchema();
   const sql = client();
   const rows = opts.assignee
     ? await sql<RawRowAssignment[]>`
