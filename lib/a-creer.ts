@@ -22,6 +22,9 @@ import { merchantKey } from "./creditor-key";
 import {
   getAllMappings,
   getExcelSheet,
+  getRowSelfOverride,
+  listAllRowAssignments,
+  setRowSelfOverride,
   getInvoiceWithAttachment,
   getMerchantDefault,
   getSelfInvoiceMeta,
@@ -47,6 +50,7 @@ import {
   type LogoImage,
 } from "./self-invoice";
 import type { AccountCurrency } from "./types";
+import type { RowSelfOverride } from "./db";
 import { replaceInvoiceOnDrive } from "./upload-to-drive";
 
 export type ToCreateRow = {
@@ -174,7 +178,7 @@ async function resolveLogo(opts: {
   return null;
 }
 
-export type BuiltSelfInvoice = {
+export type ResolvedRowInvoice = {
   row: ToCreateRow;
   merchant: Merchant;
   logo: LogoImage | null;
@@ -182,8 +186,49 @@ export type BuiltSelfInvoice = {
   creditorKey: string;
   number: string;
   description: string;
-  pdf: Uint8Array;
+  /** Montant effectif (surcharge de la ligne, sinon montant du relevé). */
+  amount: number;
 };
+
+export type BuiltSelfInvoice = ResolvedRowInvoice & { pdf: Uint8Array };
+
+/**
+ * Résout tout ce qui compose la facture d'une ligne (surcharges, modèle du
+ * débiteur, logo) — sans générer le PDF. Sert à pré-remplir le formulaire
+ * d'édition avant validation.
+ */
+export async function resolveRowInvoice(
+  month: string,
+  accountCurrency: AccountCurrency,
+  rowNumber: number,
+): Promise<ResolvedRowInvoice | null> {
+  const row = await loadToCreateRow(month, accountCurrency, rowNumber);
+  if (!row) return null;
+
+  const creditorKey = merchantKey(row.label || row.description);
+  const defaults = await getMerchantDefault(creditorKey);
+  // Saisies faites avant la création de la facture : elles gagnent sur le
+  // modèle du débiteur, qui gagne sur les valeurs par défaut.
+  const override = await getRowSelfOverride(month, accountCurrency, rowNumber);
+  const merchant = await resolveMerchant(row.label || row.description);
+  const logo = await resolveLogo({
+    ownB64: override.logoB64,
+    ownMime: override.logoMime,
+    ownDisabled: override.logoDisabled,
+    fallback: defaults,
+    domain: merchant.domain,
+  });
+
+  const number = selfInvoiceNumber(row);
+  const amount = override.amount ?? row.amount;
+  const description = override.description?.trim()
+    ? override.description
+    : defaults?.description?.trim()
+      ? fromDefaultTemplate(defaults.description, row.dateIso)
+      : lineDescription(row);
+
+  return { row, merchant, logo, creditorKey, number, description, amount };
+}
 
 /** Génère le PDF sans rien persister. */
 export async function buildSelfInvoice(
@@ -191,36 +236,20 @@ export async function buildSelfInvoice(
   accountCurrency: AccountCurrency,
   rowNumber: number,
 ): Promise<BuiltSelfInvoice | null> {
-  const row = await loadToCreateRow(month, accountCurrency, rowNumber);
-  if (!row) return null;
-
-  const creditorKey = merchantKey(row.label || row.description);
-  const defaults = await getMerchantDefault(creditorKey);
-  const merchant = await resolveMerchant(row.label || row.description);
-  const logo = await resolveLogo({
-    ownB64: null,
-    ownMime: null,
-    ownDisabled: false,
-    fallback: defaults,
-    domain: merchant.domain,
-  });
-
-  const number = selfInvoiceNumber(row);
-  const description = defaults?.description?.trim()
-    ? fromDefaultTemplate(defaults.description, row.dateIso)
-    : lineDescription(row);
+  const resolved = await resolveRowInvoice(month, accountCurrency, rowNumber);
+  if (!resolved) return null;
 
   const pdf = await buildSelfInvoicePdf({
-    merchant,
-    logo,
-    number,
-    dateIso: row.dateIso,
-    amount: row.amount,
-    currency: row.accountCurrency,
-    description,
+    merchant: resolved.merchant,
+    logo: resolved.logo,
+    number: resolved.number,
+    dateIso: resolved.row.dateIso,
+    amount: resolved.amount,
+    currency: resolved.row.accountCurrency,
+    description: resolved.description,
   });
 
-  return { row, merchant, logo, creditorKey, number, description, pdf };
+  return { ...resolved, pdf };
 }
 
 export type CreatedSelfInvoice = {
@@ -249,7 +278,7 @@ export async function createSelfInvoice(
   const built = await buildSelfInvoice(month, accountCurrency, rowNumber);
   if (!built) return null;
 
-  const { row, merchant, number, pdf, creditorKey, description } = built;
+  const { row, merchant, number, pdf, creditorKey, description, amount } = built;
   const id = selfInvoiceId(row);
 
   const existing = await getInvoiceWithAttachment(id).catch(() => null);
@@ -298,7 +327,7 @@ export async function createSelfInvoice(
 
   await updateInvoice(id, {
     creditor: merchant.name,
-    amount: row.amount,
+    amount,
     currency: row.accountCurrency,
     invoiceDate,
     accountCurrency: row.accountCurrency,
@@ -350,6 +379,87 @@ export async function createSelfInvoice(
     uploadedToDrive,
     drivePath: drivePath ?? final?.drivePath ?? null,
     uploadReason,
+  };
+}
+
+export type EditPendingRowInput = {
+  amount?: number | null;
+  description?: string | null;
+  /** undefined = inchangé, null = retirer le logo. */
+  logo?: { b64: string; mime: string } | null;
+  /** Mémorise logo + description comme modèle du débiteur. */
+  applyToDebtor?: boolean;
+};
+
+export type EditedPendingRow = {
+  month: string;
+  accountCurrency: AccountCurrency;
+  rowNumber: number;
+  override: RowSelfOverride;
+  creditorKey: string | null;
+  /** Nombre d'autres lignes en attente pour ce débiteur. */
+  appliedTo: number;
+};
+
+/**
+ * Corrige une ligne **avant** validation : montant, description, logo.
+ * Rien n'est créé, rien n'est classé, rien ne part sur Drive — ces valeurs
+ * sont simplement utilisées quand l'utilisateur cliquera « Valider ».
+ */
+export async function editPendingRow(
+  month: string,
+  accountCurrency: AccountCurrency,
+  rowNumber: number,
+  input: EditPendingRowInput,
+): Promise<EditedPendingRow | null> {
+  const row = await loadToCreateRow(month, accountCurrency, rowNumber);
+  if (!row) return null;
+  const creditorKey = merchantKey(row.label || row.description);
+
+  const patch: Partial<RowSelfOverride> = {};
+  if (input.amount !== undefined) patch.amount = input.amount ?? null;
+  if (input.description !== undefined) {
+    patch.description = (input.description ?? "").trim() || null;
+  }
+  if (input.logo !== undefined) {
+    patch.logoB64 = input.logo?.b64 ?? null;
+    patch.logoMime = input.logo?.mime ?? null;
+    patch.logoDisabled = input.logo == null;
+  }
+  const override = await setRowSelfOverride(month, accountCurrency, rowNumber, patch);
+
+  let appliedTo = 0;
+  if (input.applyToDebtor) {
+    await upsertMerchantDefault({
+      creditorKey,
+      description:
+        input.description !== undefined
+          ? toDefaultTemplate(override.description, row.dateIso)
+          : undefined,
+      logoB64: input.logo !== undefined ? override.logoB64 : undefined,
+      logoMime: input.logo !== undefined ? override.logoMime : undefined,
+      logoDisabled: input.logo !== undefined ? override.logoDisabled : undefined,
+    });
+    // Les autres lignes n'ont pas besoin d'être écrites : sans surcharge
+    // propre, elles reprennent le modèle au moment de la génération.
+    appliedTo = (await listAllRowAssignments({ assignee: "a_creer" })).filter(
+      (a) =>
+        a.creditorKey === creditorKey &&
+        !(
+          a.month === month &&
+          a.accountCurrency === accountCurrency &&
+          a.rowNumber === rowNumber
+        ),
+    ).length;
+  }
+
+  return {
+    month,
+    accountCurrency,
+    rowNumber,
+    override,
+    creditorKey,
+    appliedTo,
   };
 }
 

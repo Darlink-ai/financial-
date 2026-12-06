@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Check, ExternalLink, FileText, Loader2, PlusCircle, Search } from "lucide-react";
+import { Check, ExternalLink, FileText, Loader2, Pencil, PlusCircle, Search } from "lucide-react";
 import { RowTasksTable, type Enriched } from "@/components/RowTasksTable";
 import { CreatedInvoices, type CreatedInvoice } from "@/components/admin/CreatedInvoices";
+import { EditPendingDialog } from "@/components/admin/EditPendingDialog";
 
 type Created = {
   id: string;
@@ -34,6 +35,7 @@ export function AdminClient() {
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [previews, setPreviews] = useState<Record<string, string>>({});
+  const [editingRow, setEditingRow] = useState<Enriched | null>(null);
 
   async function reload() {
     try {
@@ -187,6 +189,45 @@ export function AdminClient() {
         </div>
       )}
 
+      {editingRow && (
+        <EditPendingDialog
+          month={editingRow.month}
+          currency={editingRow.accountCurrency}
+          rowNumber={editingRow.rowNumber}
+          label={editingRow.label}
+          siblingCount={
+            editingRow.creditorKey
+              ? (items ?? []).filter(
+                  (x) =>
+                    x.creditorKey === editingRow.creditorKey &&
+                    !(
+                      x.month === editingRow.month &&
+                      x.accountCurrency === editingRow.accountCurrency &&
+                      x.rowNumber === editingRow.rowNumber
+                    ),
+                ).length
+              : 0
+          }
+          onClose={() => setEditingRow(null)}
+          onSaved={async (message) => {
+            const row = editingRow;
+            setEditingRow(null);
+            setError(null);
+            if (!row) return;
+            const key = keyOf(row);
+            const hadPreview = !!previews[key];
+            // L'aperçu en mémoire devient périmé dès qu'on a changé une valeur.
+            setPreviews((prev) => {
+              const next = { ...prev };
+              delete next[key];
+              return next;
+            });
+            if (hadPreview) await generate(row);
+            setNotice(message);
+          }}
+        />
+      )}
+
       {items !== null && (
         <CreatedInvoices
           rows={created}
@@ -228,9 +269,16 @@ export function AdminClient() {
                     <button
                       onClick={() => window.open(href, "_blank")}
                       className="btn !py-1 !px-2 text-[12px]"
-                      title="Rouvrir le PDF généré"
+                      title="Ouvrir l'aperçu PDF"
                     >
-                      <FileText size={12} /> Ouvrir
+                      <FileText size={12} /> PDF
+                    </button>
+                    <button
+                      onClick={() => setEditingRow(r)}
+                      className="btn !py-1 !px-2 text-[12px]"
+                      title="Modifier le montant, la description ou le logo avant validation"
+                    >
+                      <Pencil size={12} /> Modifier
                     </button>
                     <button
                       onClick={() => void validate(r)}
@@ -241,13 +289,22 @@ export function AdminClient() {
                     </button>
                   </>
                 ) : (
-                  <button
-                    onClick={() => void generate(r)}
-                    className="btn btn-primary !py-1 !px-2 text-[12px]"
-                    title="Générer l'aperçu de la facture"
-                  >
-                    <ExternalLink size={12} /> Créer
-                  </button>
+                  <>
+                    <button
+                      onClick={() => setEditingRow(r)}
+                      className="btn !py-1 !px-2 text-[12px]"
+                      title="Modifier le montant, la description ou le logo avant de générer"
+                    >
+                      <Pencil size={12} /> Modifier
+                    </button>
+                    <button
+                      onClick={() => void generate(r)}
+                      className="btn btn-primary !py-1 !px-2 text-[12px]"
+                      title="Générer l'aperçu de la facture"
+                    >
+                      <ExternalLink size={12} /> Créer
+                    </button>
+                  </>
                 )}
               </div>
             );

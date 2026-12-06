@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { AlertTriangle, Check, ExternalLink, Layers, Loader2, Pencil, X } from "lucide-react";
+import { Modal } from "@/components/admin/Modal";
 
 const TH =
   "px-4 py-2.5 text-left text-[10px] uppercase tracking-wider text-muted font-medium whitespace-nowrap";
@@ -212,14 +213,6 @@ function EditDialog({
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy) onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, busy]);
-
   async function pickLogo(file: File | null) {
     setError(null);
     if (!file) return;
@@ -308,16 +301,7 @@ function EditDialog({
   const creditor = invoice.creditor ?? invoice.label ?? "ce débiteur";
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4"
-      onClick={() => !busy && onClose()}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        className="card w-full max-w-lg p-5 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <Modal onClose={onClose} dismissable={!busy}>
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="text-[14px] font-medium">Modifier la facture</div>
@@ -445,7 +429,6 @@ function EditDialog({
             Enregistrer
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

@@ -1385,6 +1385,38 @@ export async function listExcelSheets(opts: {
 // ---- Row assignments (Gauthier / Robin / Jacqueline / À créer) ----
 export type RowAssignee = "gauthier" | "robin" | "jacqueline" | "a_creer";
 
+/** Surcharges saisies avant la création de la facture, sur une ligne du
+ *  relevé (aucune facture n'existe encore à ce stade). */
+export type RowSelfOverride = {
+  amount: number | null;
+  description: string | null;
+  logoB64: string | null;
+  logoMime: string | null;
+  logoDisabled: boolean;
+};
+
+export const EMPTY_ROW_OVERRIDE: RowSelfOverride = {
+  amount: null,
+  description: null,
+  logoB64: null,
+  logoMime: null,
+  logoDisabled: false,
+};
+
+export function mapRowSelfOverride(raw: unknown): RowSelfOverride {
+  if (!raw || typeof raw !== "object") return { ...EMPTY_ROW_OVERRIDE };
+  const o = raw as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === "string" && v.length > 0 ? v : null);
+  const num = typeof o.amount === "number" && Number.isFinite(o.amount) ? o.amount : null;
+  return {
+    amount: num,
+    description: str(o.description),
+    logoB64: str(o.logoB64),
+    logoMime: str(o.logoMime),
+    logoDisabled: o.logoDisabled === true,
+  };
+}
+
 export type RowAssignment = {
   month: string;
   accountCurrency: string;
@@ -1395,6 +1427,7 @@ export type RowAssignment = {
   assignedAt: string;
   autoCascaded: boolean;
   problem: boolean;
+  selfInvoice: RowSelfOverride;
 };
 
 type RawRowAssignment = {
@@ -1407,6 +1440,7 @@ type RawRowAssignment = {
   assigned_at: Date;
   auto_cascaded: boolean;
   problem: boolean;
+  self_invoice?: unknown;
 };
 
 const mapRowAssignment = (r: RawRowAssignment): RowAssignment => ({
@@ -1419,6 +1453,7 @@ const mapRowAssignment = (r: RawRowAssignment): RowAssignment => ({
   assignedAt: r.assigned_at.toISOString(),
   autoCascaded: r.auto_cascaded,
   problem: r.problem,
+  selfInvoice: mapRowSelfOverride(r.self_invoice),
 });
 
 export async function getRowAssignmentsForSheet(
@@ -1428,7 +1463,7 @@ export async function getRowAssignmentsForSheet(
   const sql = client();
   const rows = await sql<RawRowAssignment[]>`
     SELECT month, account_currency, row_number, assignee, creditor_key,
-           assigned_by, assigned_at, auto_cascaded, problem
+           assigned_by, assigned_at, auto_cascaded, problem, self_invoice
     FROM row_assignments
     WHERE month = ${month} AND account_currency = ${accountCurrency}
   `;
@@ -1463,14 +1498,14 @@ export async function listAllRowAssignments(opts: {
   const rows = opts.assignee
     ? await sql<RawRowAssignment[]>`
         SELECT month, account_currency, row_number, assignee, creditor_key,
-               assigned_by, assigned_at, auto_cascaded, problem
+               assigned_by, assigned_at, auto_cascaded, problem, self_invoice
         FROM row_assignments
         WHERE assignee = ${opts.assignee}
         ORDER BY month DESC, account_currency ASC, row_number ASC
       `
     : await sql<RawRowAssignment[]>`
         SELECT month, account_currency, row_number, assignee, creditor_key,
-               assigned_by, assigned_at, auto_cascaded, problem
+               assigned_by, assigned_at, auto_cascaded, problem, self_invoice
         FROM row_assignments
         ORDER BY month DESC, account_currency ASC, row_number ASC
       `;
@@ -1648,7 +1683,47 @@ async function ensureSelfInvoiceSchema(): Promise<void> {
   } catch (e) {
     console.warn("[db] ensureSelfInvoiceSchema:", (e as Error).message);
   }
+  // Surcharges saisies avant création, portées par la ligne de relevé.
+  try {
+    await sql`ALTER TABLE row_assignments ADD COLUMN IF NOT EXISTS self_invoice JSONB`;
+  } catch (e) {
+    console.warn("[db] row_assignments.self_invoice:", (e as Error).message);
+  }
   _selfSchemaReady = true;
+}
+
+export async function getRowSelfOverride(
+  month: string,
+  accountCurrency: string,
+  rowNumber: number,
+): Promise<RowSelfOverride> {
+  await ensureSelfInvoiceSchema();
+  const sql = client();
+  const rows = await sql<{ self_invoice: unknown }[]>`
+    SELECT self_invoice FROM row_assignments
+    WHERE month = ${month} AND account_currency = ${accountCurrency}
+      AND row_number = ${rowNumber}
+  `;
+  return mapRowSelfOverride(rows[0]?.self_invoice);
+}
+
+/** Écrit (ou efface, avec null/undefined) les surcharges d'une ligne. */
+export async function setRowSelfOverride(
+  month: string,
+  accountCurrency: string,
+  rowNumber: number,
+  patch: Partial<RowSelfOverride>,
+): Promise<RowSelfOverride> {
+  await ensureSelfInvoiceSchema();
+  const sql = client();
+  const current = await getRowSelfOverride(month, accountCurrency, rowNumber);
+  const next: RowSelfOverride = { ...current, ...patch };
+  await sql`
+    UPDATE row_assignments SET self_invoice = ${sql.json(next)}
+    WHERE month = ${month} AND account_currency = ${accountCurrency}
+      AND row_number = ${rowNumber}
+  `;
+  return next;
 }
 
 export type SelfInvoiceMeta = {
