@@ -233,9 +233,14 @@ export async function resolveRowInvoice(
   });
 
   const number = selfInvoiceNumber(row);
-  const template: InvoiceTemplate = isTemplate(override.template)
-    ? override.template
-    : pickTemplate(number);
+  // La mise en page appartient au débiteur : toutes ses factures doivent se
+  // ressembler. Priorité : choix de la ligne → modèle du débiteur → choix
+  // stable dérivé de la clé du débiteur (jamais du numéro de facture).
+  const template: InvoiceTemplate = isTemplate(defaults?.template)
+    ? defaults.template
+    : isTemplate(override.template)
+      ? override.template
+      : pickTemplate(creditorKey || row.label || number);
   const amount = override.amount ?? row.amount;
   const description = override.description?.trim()
     ? override.description
@@ -368,6 +373,9 @@ export async function createSelfInvoice(
     template: built.template,
   });
 
+  // La mise en page choisie devient celle du débiteur, pour les suivantes.
+  await upsertMerchantDefault({ creditorKey, template: built.template });
+
   // 4. Drive + passage en `matched` (best effort : une facture sans Drive
   //    reste valable, elle est juste moins pratique à retrouver).
   let uploadedToDrive = false;
@@ -455,6 +463,11 @@ export async function editPendingRow(
   }
   if (input.template !== undefined) {
     patch.template = isTemplate(input.template) ? input.template : null;
+    // Le design est une propriété du débiteur, pas de la ligne.
+    await upsertMerchantDefault({
+      creditorKey,
+      template: patch.template,
+    });
   }
   const override = await setRowSelfOverride(month, accountCurrency, rowNumber, patch);
 
@@ -592,6 +605,11 @@ export async function editSelfInvoice(
     logoDisabled = input.logo == null;
   }
 
+  const template: InvoiceTemplate | null = isTemplate(input.template)
+    ? input.template
+    : isTemplate(meta.template)
+      ? meta.template
+      : null;
   await setSelfInvoiceMeta(id, {
     ...meta,
     creditorKey,
@@ -599,8 +617,13 @@ export async function editSelfInvoice(
     logoB64,
     logoMime,
     logoDisabled,
-    template: isTemplate(input.template) ? input.template : meta.template,
+    template,
   });
+
+  // Le design vaut pour tout le débiteur, même sans « appliquer aux autres ».
+  if (input.template !== undefined) {
+    await upsertMerchantDefault({ creditorKey, template });
+  }
 
   if (input.saveAsDefault) {
     await upsertMerchantDefault({
@@ -631,6 +654,7 @@ export async function editSelfInvoice(
         logoMime,
         logoDisabled,
         amount: input.applyAmount === true ? invoice.amount : null,
+        template,
       })
     : { updated: 0, failed: 0, capped: false };
 
@@ -671,6 +695,8 @@ export async function applyMerchantDefaultsToInvoices(opts: {
   logoDisabled: boolean;
   /** Montant à réécrire partout (null = on garde celui de chaque facture). */
   amount?: number | null;
+  /** Mise en page à réappliquer (null = on garde). */
+  template?: InvoiceTemplate | null;
   limit?: number;
 }): Promise<{ updated: number; failed: number; capped: boolean }> {
   const limit = opts.limit ?? APPLY_BATCH_LIMIT;
@@ -700,6 +726,7 @@ export async function applyMerchantDefaultsToInvoices(opts: {
         logoB64: opts.logoB64,
         logoMime: opts.logoMime,
         logoDisabled: opts.logoDisabled,
+        template: isTemplate(opts.template) ? opts.template : meta.template,
       });
       const ok = await regenerateSelfInvoice(t.id, meta.domain);
       if (ok) updated++;
@@ -751,9 +778,12 @@ export async function regenerateSelfInvoice(
     domain,
   });
 
-  const template: InvoiceTemplate = isTemplate(meta.template)
-    ? meta.template
-    : pickTemplate(number);
+  // Le design du débiteur prime : toutes ses factures se ressemblent.
+  const template: InvoiceTemplate = isTemplate(defaults?.template)
+    ? defaults.template
+    : isTemplate(meta.template)
+      ? meta.template
+      : pickTemplate(creditorKey || number);
 
   const pdf = await buildSelfInvoicePdf({
     merchant: { name: invoice.creditor ?? meta.label ?? "Supplier", domain },

@@ -346,7 +346,9 @@ function EditDialog({
         </label>
 
         <div className="space-y-1">
-          <div className="text-[11px] text-muted">Mise en page</div>
+          <div className="text-[11px] text-muted">
+            Mise en page — commune à toutes les factures de ce débiteur
+          </div>
           <div className="flex items-center gap-2">
             <span className="text-[12px] font-medium">{TEMPLATE_LABELS[template]}</span>
             <button
