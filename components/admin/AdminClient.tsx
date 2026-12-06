@@ -6,6 +6,7 @@ import { RowTasksTable, type Enriched } from "@/components/RowTasksTable";
 import { CreatedInvoices, type CreatedInvoice } from "@/components/admin/CreatedInvoices";
 import { EditPendingDialog } from "@/components/admin/EditPendingDialog";
 import { Modal } from "@/components/admin/Modal";
+import { AuditDialog } from "@/components/admin/AuditDialog";
 
 type Created = {
   id: string;
@@ -39,6 +40,7 @@ export function AdminClient() {
   const [editingRow, setEditingRow] = useState<Enriched | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirmBulk, setConfirmBulk] = useState(false);
+  const [auditOpen, setAuditOpen] = useState(false);
   const [bulk, setBulk] = useState<{ done: number; total: number } | null>(null);
 
   async function reload() {
@@ -236,7 +238,8 @@ export function AdminClient() {
 
   return (
     <div className="px-8 py-6 space-y-6 max-w-[1200px]">
-      <div className="card !rounded-full px-4 py-2 flex items-center gap-2 max-w-md transition-shadow focus-within:!border-accent focus-within:ring-[3px] focus-within:ring-accent/15">
+      <div className="flex items-center gap-3">
+      <div className="card !rounded-full px-4 py-2 flex items-center gap-2 max-w-md flex-1 transition-shadow focus-within:!border-accent focus-within:ring-[3px] focus-within:ring-accent/15">
         <Search size={14} className="text-muted shrink-0" />
         <input
           type="text"
@@ -256,6 +259,16 @@ export function AdminClient() {
           </button>
         )}
       </div>
+      <button
+        onClick={() => setAuditOpen(true)}
+        className="btn shrink-0"
+        title="Vérifier les lignes de relevé sans facture ni tâche"
+      >
+        Contrôle des lignes
+      </button>
+      </div>
+
+      {auditOpen && <AuditDialog onClose={() => setAuditOpen(false)} />}
 
       {error && (
         <div className="card border-err/40 bg-err/10 px-4 py-3 text-[12.5px] text-err">
