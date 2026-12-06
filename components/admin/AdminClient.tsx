@@ -209,15 +209,17 @@ export function AdminClient() {
               : 0
           }
           onClose={() => setEditingRow(null)}
-          onSaved={async (message) => {
+          onSaved={async (message, appliedTo = 0) => {
             const row = editingRow;
             setEditingRow(null);
             setError(null);
             if (!row) return;
             const key = keyOf(row);
-            const hadPreview = !!previews[key];
-            // L'aperçu en mémoire devient périmé dès qu'on a changé une valeur.
+            const hadPreview = !!previews[key] && appliedTo === 0;
+            // Un aperçu en mémoire devient périmé dès qu'une valeur change.
+            // Si l'édition a touché d'autres lignes, on jette tous les aperçus.
             setPreviews((prev) => {
+              if (appliedTo > 0) return {};
               const next = { ...prev };
               delete next[key];
               return next;

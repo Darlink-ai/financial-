@@ -25,7 +25,7 @@ export function EditPendingDialog({
   /** Autres lignes en attente du même débiteur. */
   siblingCount: number;
   onClose: () => void;
-  onSaved: (message: string) => Promise<void>;
+  onSaved: (message: string, appliedTo?: number) => Promise<void>;
 }) {
   const [loading, setLoading] = useState(true);
   const [amount, setAmount] = useState("");
@@ -136,7 +136,10 @@ export function EditPendingDialog({
         applyToDebtor && payload.appliedTo
           ? ` Modèle appliqué à ${payload.appliedTo} autre${payload.appliedTo > 1 ? "s" : ""} ligne${payload.appliedTo > 1 ? "s" : ""} de ce débiteur.`
           : "";
-      await onSaved(`Ligne #${rowNumber} mise à jour.${extra}`);
+      await onSaved(
+        `Ligne #${rowNumber} mise à jour.${extra}`,
+        applyToDebtor ? payload.appliedTo ?? 0 : 0,
+      );
     } catch (e) {
       setError((e as Error).message);
     } finally {
