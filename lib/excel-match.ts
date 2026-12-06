@@ -162,7 +162,7 @@ function parseAmount(v: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-function parseDate(v: unknown): string | null {
+export function parseDate(v: unknown): string | null {
   if (v == null || v === "") return null;
   if (v instanceof Date) return v.toISOString().slice(0, 10);
   if (typeof v === "number") {

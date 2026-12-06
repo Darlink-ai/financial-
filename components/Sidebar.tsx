@@ -27,12 +27,17 @@ import {
   Percent,
   ListTodo,
   BookOpen,
+  ShieldCheck,
 } from "lucide-react";
 
 const PROCEDURE_URL =
   "https://docs.google.com/document/d/1HmKXvP94RpiutrNlseQE-Q5VJ1rAvsYCV7xx7CHGIUI/edit?usp=sharing";
+
 import { cn } from "@/lib/cn";
 import { SidebarMonthSelector } from "./SidebarMonthSelector";
+
+/** Seul ce compte voit l'onglet Admin (factures à créer). */
+const ADMIN_EMAIL = "gauthier.koller@famelink.ai";
 
 type NavLeaf = {
   href: string;
@@ -171,6 +176,7 @@ export function Sidebar({
 }) {
   const pathname = usePathname();
   const onAnalysePage = pathname.startsWith("/analyse");
+  const showAdmin = userEmail?.toLowerCase().trim() === ADMIN_EMAIL;
   const entries = useMemo(() => buildEntries(userEmail), [userEmail]);
 
   const [collapsed, setCollapsed] = useState(false);
@@ -336,6 +342,29 @@ export function Sidebar({
           );
         })}
       </nav>
+
+      {showAdmin && (
+        <div className="px-2.5 pt-2.5">
+          <Link
+            href="/admin"
+            title="Admin"
+            className={cn(
+              "flex items-center gap-2 min-w-0 rounded-2xl bg-panel2 p-2 transition-colors hover:bg-panel3",
+              collapsed && "justify-center",
+              pathname === "/admin" && "ring-1 ring-accent/40",
+            )}
+          >
+            <div className="w-8 h-8 rounded-full bg-panel text-accent border border-border flex items-center justify-center shrink-0">
+              <ShieldCheck size={14} />
+            </div>
+            {!collapsed && (
+              <span className="flex-1 min-w-0 truncate text-[12.5px] font-medium">
+                Admin
+              </span>
+            )}
+          </Link>
+        </div>
+      )}
 
       <div className="px-2.5 pt-2.5">
         <a

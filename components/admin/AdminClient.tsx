@@ -1,0 +1,230 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { Check, ExternalLink, FileText, Loader2, PlusCircle, Search } from "lucide-react";
+import { RowTasksTable, type Enriched } from "@/components/RowTasksTable";
+
+type Created = {
+  id: string;
+  number: string;
+  creditor: string;
+  folderCode: string;
+  folderLabel: string;
+  uploadedToDrive: boolean;
+  drivePath: string | null;
+  uploadReason?: string;
+  alreadyExists?: boolean;
+};
+
+const keyOf = (r: Enriched) => `${r.month}|${r.accountCurrency}|${r.rowNumber}`;
+
+/**
+ * Liste des lignes de relevé « À créer » + génération de la facture.
+ *
+ * Deux temps, volontairement :
+ *   1. « Créer » génère un PDF d'aperçu (rien en base) et l'ouvre.
+ *   2. « Valider » crée la facture pour de vrai : PDF + Drive + matched.
+ */
+export function AdminClient() {
+  const [items, setItems] = useState<Enriched[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [previews, setPreviews] = useState<Record<string, string>>({});
+
+  async function reload() {
+    try {
+      const res = await fetch("/api/admin/a-creer", { cache: "no-store" });
+      if (res.status === 401) {
+        setError("Accès réservé. Reconnecte-toi avec le compte admin.");
+        setItems([]);
+        return;
+      }
+      if (!res.ok) {
+        setError(`Chargement impossible (HTTP ${res.status}).`);
+        setItems([]);
+        return;
+      }
+      const payload = (await res.json()) as { items: Enriched[] };
+      setItems(payload.items);
+    } catch (e) {
+      setError((e as Error).message);
+      setItems([]);
+    }
+  }
+
+  useEffect(() => {
+    void reload();
+  }, []);
+
+  /** Génère l'aperçu dans un nouvel onglet, sans rien écrire en base. */
+  async function generate(r: Enriched) {
+    const key = keyOf(r);
+    if (busy) return;
+    setBusy(key);
+    setError(null);
+    setNotice(null);
+    // Onglet ouvert tout de suite (sinon le bloqueur de pop-up le tue).
+    const tab = window.open("", "_blank");
+    try {
+      const qs = new URLSearchParams({
+        month: r.month,
+        currency: r.accountCurrency,
+        row: String(r.rowNumber),
+      });
+      const res = await fetch(`/api/admin/a-creer/preview?${qs}`, { cache: "no-store" });
+      if (!res.ok) {
+        tab?.close();
+        const body = (await res.json().catch(() => ({}))) as { message?: string };
+        setError(body.message ?? `Génération impossible (HTTP ${res.status}).`);
+        return;
+      }
+      const href = URL.createObjectURL(await res.blob());
+      setPreviews((prev) => ({ ...prev, [key]: href }));
+      if (tab) tab.location.href = href;
+      else window.open(href, "_blank");
+      setNotice("Aperçu généré — rien n'est encore enregistré. Vérifie le PDF puis valide.");
+    } catch (e) {
+      tab?.close();
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /** Valide : crée la facture, l'envoie sur Drive, la passe en matched. */
+  async function validate(r: Enriched) {
+    const key = keyOf(r);
+    if (busy) return;
+    setBusy(key);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/admin/a-creer", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          month: r.month,
+          currency: r.accountCurrency,
+          row: r.rowNumber,
+        }),
+      });
+      const body = (await res.json().catch(() => ({}))) as Created & { message?: string };
+      if (!res.ok) {
+        setError(body.message ?? `Création impossible (HTTP ${res.status}).`);
+        return;
+      }
+      const where = body.uploadedToDrive
+        ? "envoyée sur Drive"
+        : `pas envoyée sur Drive${body.uploadReason ? ` (${body.uploadReason})` : ""}`;
+      setNotice(
+        `Facture ${body.number} créée pour ${body.creditor} — ${where}. ` +
+          `Classement : ${body.folderCode} ${body.folderLabel}.`,
+      );
+      setPreviews((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+      await reload();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="px-8 py-6 space-y-6 max-w-[1200px]">
+      <div className="card !rounded-full px-4 py-2 flex items-center gap-2 max-w-md transition-shadow focus-within:!border-accent focus-within:ring-[3px] focus-within:ring-accent/15">
+        <Search size={14} className="text-muted shrink-0" />
+        <input
+          type="text"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Rechercher une ligne (nom, montant, date…)"
+          className="flex-1 min-w-0 bg-transparent !outline-none text-[13px] placeholder:text-muted"
+          aria-label="Rechercher dans les factures à créer"
+        />
+        {query && (
+          <button
+            onClick={() => setQuery("")}
+            className="text-[11px] text-muted hover:text-text px-1"
+            title="Vider la recherche"
+          >
+            ✕
+          </button>
+        )}
+      </div>
+
+      {error && (
+        <div className="card border-err/40 bg-err/10 px-4 py-3 text-[12.5px] text-err">
+          {error}
+        </div>
+      )}
+      {notice && (
+        <div className="card border-ok/40 bg-ok/10 px-4 py-3 text-[12.5px] text-ok flex items-start gap-2">
+          <Check size={14} className="shrink-0 mt-0.5" />
+          <span>{notice}</span>
+        </div>
+      )}
+
+      {items === null ? (
+        <div className="px-1 py-10 text-muted text-[13px] flex items-center gap-2">
+          <Loader2 size={14} className="animate-spin" /> Chargement…
+        </div>
+      ) : (
+        <RowTasksTable
+          title="À créer"
+          subtitle="Lignes du relevé sans facture — génère le justificatif."
+          icon={<PlusCircle size={16} className="text-sky-400" />}
+          items={items}
+          query={query}
+          emptyLabel="Aucune facture à créer pour l’instant."
+          renderRowActions={(r) => {
+            const key = keyOf(r);
+            const href = previews[key];
+            if (busy === key) {
+              return (
+                <span className="inline-flex items-center gap-1.5 text-[12px] text-muted">
+                  <Loader2 size={12} className="animate-spin" /> …
+                </span>
+              );
+            }
+            return (
+              <div className="flex items-center justify-end gap-1.5">
+                {href ? (
+                  <>
+                    <button
+                      onClick={() => window.open(href, "_blank")}
+                      className="btn !py-1 !px-2 text-[12px]"
+                      title="Rouvrir le PDF généré"
+                    >
+                      <FileText size={12} /> Ouvrir
+                    </button>
+                    <button
+                      onClick={() => void validate(r)}
+                      className="btn btn-primary !py-1 !px-2 text-[12px]"
+                      title="Créer la facture (Drive + rapprochement)"
+                    >
+                      <Check size={12} /> Valider
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    onClick={() => void generate(r)}
+                    className="btn btn-primary !py-1 !px-2 text-[12px]"
+                    title="Générer l'aperçu de la facture"
+                  >
+                    <ExternalLink size={12} /> Créer
+                  </button>
+                )}
+              </div>
+            );
+          }}
+        />
+      )}
+    </div>
+  );
+}
