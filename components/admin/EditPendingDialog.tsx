@@ -3,10 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Layers, Loader2, Shuffle, X } from "lucide-react";
 import {
-  TEMPLATE_LABELS,
   isTemplate,
   nextTemplate,
   pickTemplate,
+  templateLabel,
   type InvoiceTemplate,
 } from "@/lib/invoice-templates";
 import { Modal } from "@/components/admin/Modal";
@@ -228,7 +228,7 @@ export function EditPendingDialog({
               Mise en page — commune à toutes les factures de ce débiteur
             </div>
             <div className="flex items-center gap-2">
-              <span className="text-[12px] font-medium">{TEMPLATE_LABELS[template]}</span>
+              <span className="text-[12px] font-medium">{templateLabel(template)}</span>
               <button
                 type="button"
                 onClick={() => setTemplate(nextTemplate(template))}

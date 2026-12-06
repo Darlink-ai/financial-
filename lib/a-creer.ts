@@ -108,10 +108,34 @@ function monthLabel(iso: string): string {
   return d.toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
 }
 
-/** Position générique, aucune description produit. */
+/** Tournures génériques : on ne veut pas la même ligne partout. */
+const USAGE_PHRASES = [
+  "Monthly subscription",
+  "Platform usage",
+  "Service subscription",
+  "Account usage",
+  "Software subscription",
+  "Monthly service fee",
+  "Usage fees",
+  "Recurring service",
+  "Platform subscription",
+  "Monthly plan",
+  "Service usage",
+  "Account subscription",
+];
+
+function seedHash(seed: string): number {
+  let h = 0;
+  for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
+  return h;
+}
+
+/** Position générique : la tournure tourne d'une facture à l'autre. */
 function lineDescription(row: ToCreateRow): string {
   if (/credit|refund|remboursement|avoir/i.test(row.description)) return "Credit";
-  return `Usage — ${monthLabel(row.dateIso)}`;
+  const seed = `${row.month}|${row.accountCurrency}|${row.rowNumber}`;
+  const phrase = USAGE_PHRASES[seedHash(seed) % USAGE_PHRASES.length];
+  return `${phrase} — ${monthLabel(row.dateIso)}`;
 }
 
 function defaultDescriptionFor(invoiceDate: string | null): string {
@@ -130,7 +154,13 @@ const MONTH_TOKEN = "{month}";
 function toDefaultTemplate(description: string | null, invoiceDate: string | null): string | null {
   const d = (description ?? "").trim();
   if (!d) return null;
-  if (d === defaultDescriptionFor(invoiceDate)) return `Usage — ${MONTH_TOKEN}`;
+  if (!invoiceDate) return d;
+  // Toute description terminée par « — <Mois Année> » du mois de la facture
+  // devient relative, pour que les mois suivants restent justes.
+  const m = /^(.*?)\s*—\s*(.+)$/.exec(d);
+  if (m && m[2].trim() === monthLabel(invoiceDate)) {
+    return `${m[1].trim()} — ${MONTH_TOKEN}`;
+  }
   return d;
 }
 

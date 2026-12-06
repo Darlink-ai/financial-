@@ -1,33 +1,117 @@
 /**
- * Mises en page disponibles pour les factures reconstituées.
+ * Catalogue des modèles de facture.
  *
- * Isolé de `self-invoice.ts` (qui importe pdf-lib) pour pouvoir être
- * importé sans risque depuis les composants client.
+ * 8 structures × 5 styles typographiques = 40 modèles, qui diffèrent à la
+ * fois par la mise en page (position du logo, tableau, bandeau, cadre…) et
+ * par l'écriture (Helvetica, Times, Courier) et la couleur d'accent.
+ *
+ * Isolé de `self-invoice.ts` (qui importe pdf-lib) pour être importable
+ * depuis les composants client.
  */
 
-export type InvoiceTemplate = "classic" | "minimal" | "band" | "serif";
+export type LayoutId =
+  | "classic"
+  | "minimal"
+  | "band"
+  | "serif"
+  | "boxed"
+  | "split"
+  | "ledger"
+  | "card";
 
-export const INVOICE_TEMPLATES: InvoiceTemplate[] = ["classic", "minimal", "band", "serif"];
+export type StyleId = "sans" | "steel" | "serif" | "mono" | "warm";
 
-export const TEMPLATE_LABELS: Record<InvoiceTemplate, string> = {
+export const LAYOUT_IDS: LayoutId[] = [
+  "classic",
+  "minimal",
+  "band",
+  "serif",
+  "boxed",
+  "split",
+  "ledger",
+  "card",
+];
+
+export const STYLE_IDS: StyleId[] = ["sans", "steel", "serif", "mono", "warm"];
+
+export const LAYOUT_LABELS: Record<LayoutId, string> = {
   classic: "Classique",
   minimal: "Épurée",
   band: "Bandeau",
-  serif: "Serif",
+  serif: "Centrée",
+  boxed: "Encadrée",
+  split: "Colonne",
+  ledger: "Registre",
+  card: "Carte",
 };
 
-export function isTemplate(v: string | null | undefined): v is InvoiceTemplate {
-  return !!v && (INVOICE_TEMPLATES as string[]).includes(v);
+export const STYLE_LABELS: Record<StyleId, string> = {
+  sans: "Sans",
+  steel: "Acier",
+  serif: "Serif",
+  mono: "Mono",
+  warm: "Chaud",
+};
+
+export type TemplateId = string;
+/** Alias utilisé par l'UI et la génération de PDF. */
+export type InvoiceTemplate = TemplateId;
+
+export type TemplateSpec = {
+  id: TemplateId;
+  layout: LayoutId;
+  style: StyleId;
+  label: string;
+};
+
+/** Les 40 modèles, dans un ordre stable. */
+export const TEMPLATES: TemplateSpec[] = LAYOUT_IDS.flatMap((layout) =>
+  STYLE_IDS.map((style) => ({
+    id: `${layout}-${style}`,
+    layout,
+    style,
+    label: `${LAYOUT_LABELS[layout]} · ${STYLE_LABELS[style]}`,
+  })),
+);
+
+export const TEMPLATE_IDS = TEMPLATES.map((t) => t.id);
+
+/** Anciens identifiants (avant les 40 modèles) → modèle équivalent. */
+const LEGACY: Record<string, TemplateId> = {
+  classic: "classic-sans",
+  minimal: "minimal-sans",
+  band: "band-sans",
+  serif: "serif-serif",
+};
+
+export function isTemplate(v: string | null | undefined): v is TemplateId {
+  if (!v) return false;
+  return TEMPLATE_IDS.includes(v) || v in LEGACY;
 }
 
-/** Choix stable pour une facture donnée : même numéro → même mise en page. */
-export function pickTemplate(seed: string): InvoiceTemplate {
+/** Ramène un identifiant (même ancien) vers un modèle du catalogue. */
+export function resolveTemplate(v: string | null | undefined): TemplateSpec | null {
+  if (!v) return null;
+  const id = v in LEGACY ? LEGACY[v] : v;
+  return TEMPLATES.find((t) => t.id === id) ?? null;
+}
+
+export function templateLabel(v: string | null | undefined): string {
+  const spec = resolveTemplate(v);
+  if (!spec) return "—";
+  const i = TEMPLATE_IDS.indexOf(spec.id);
+  return `${spec.label} (${i + 1}/${TEMPLATES.length})`;
+}
+
+/** Choix stable pour un débiteur : même clé → même modèle. */
+export function pickTemplate(seed: string): TemplateId {
   let h = 0;
   for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
-  return INVOICE_TEMPLATES[h % INVOICE_TEMPLATES.length];
+  return TEMPLATE_IDS[h % TEMPLATE_IDS.length];
 }
 
-export function nextTemplate(t: InvoiceTemplate | null | undefined): InvoiceTemplate {
-  const cur = isTemplate(t) ? t : INVOICE_TEMPLATES[0];
-  return INVOICE_TEMPLATES[(INVOICE_TEMPLATES.indexOf(cur) + 1) % INVOICE_TEMPLATES.length];
+export function nextTemplate(v: string | null | undefined): TemplateId {
+  const cur = resolveTemplate(v)?.id ?? TEMPLATE_IDS[0];
+  const i = TEMPLATE_IDS.indexOf(cur);
+  return TEMPLATE_IDS[(i + 1) % TEMPLATE_IDS.length];
 }
