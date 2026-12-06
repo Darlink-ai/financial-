@@ -1,8 +1,8 @@
 import {
-  getAllState,
   getExcelSheet,
   insertAutoRowAssignmentIfAbsent,
   listAllRowAssignments,
+  listMatchedRowKeys,
   listExcelSheets,
   reassignRow,
   type RowAssignee,
@@ -180,27 +180,30 @@ export async function enrichAssignments(
   }>,
 ): Promise<RowAssignmentEnriched[]> {
   if (assignments.length === 0) return [];
+  // Tous les relevés utiles en parallèle (un aller-retour chacun vers la
+  // base, qui est loin de Vercel) : les lire un par un faisait dépasser 60 s.
+  const keys = [...new Set(assignments.map((a) => `${a.month}|${a.accountCurrency}`))];
   const cache = new Map<string, { sheet: StoredExcelSheet; cols: SheetColumns } | null>();
-  const getSheet = async (month: string, currency: string) => {
-    const k = `${month}|${currency}`;
-    if (!cache.has(k)) {
-      const sheet = await getExcelSheet(month, currency);
-      cache.set(k, sheet ? { sheet, cols: columnsOf(sheet) } : null);
-    }
-    return cache.get(k) ?? null;
-  };
-
-  const { invoices } = await getAllState();
+  const [, matched] = await Promise.all([
+    Promise.all(
+      keys.map(async (k) => {
+        const [month, currency] = k.split("|");
+        const sheet = await getExcelSheet(month, currency);
+        cache.set(k, sheet ? { sheet, cols: columnsOf(sheet) } : null);
+      }),
+    ),
+    // Seules les factures validées comptent : pas besoin de tout l'état.
+    listMatchedRowKeys(),
+  ]);
   const matchedBy = new Map<string, string>();
-  for (const inv of invoices) {
-    if (inv.status !== "matched" || inv.excelRowMatched == null || !inv.invoiceDate) continue;
-    const k = `${inv.invoiceDate.slice(0, 7)}|${inv.accountCurrency ?? "USD"}|${inv.excelRowMatched}`;
-    if (!matchedBy.has(k)) matchedBy.set(k, inv.creditor ?? "");
+  for (const m of matched) {
+    const k = `${m.month}|${m.accountCurrency}|${m.row}`;
+    if (!matchedBy.has(k)) matchedBy.set(k, m.creditor ?? "");
   }
 
   const out: RowAssignmentEnriched[] = [];
   for (const a of assignments) {
-    const s = await getSheet(a.month, a.accountCurrency);
+    const s = cache.get(`${a.month}|${a.accountCurrency}`) ?? null;
     let description = "";
     let amount: number | null = null;
     let date = "";

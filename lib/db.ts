@@ -1434,6 +1434,27 @@ export async function getRowAssignmentsForSheet(
   return rows.map(mapRowAssignment);
 }
 
+/** Lignes de relevé qui ont une facture validée (mois, devise, ligne, fournisseur). */
+export async function listMatchedRowKeys(): Promise<
+  { month: string; accountCurrency: string; row: number; creditor: string | null }[]
+> {
+  const sql = client();
+  const rows = await sql<
+    { month: string; account_currency: string | null; row: number; creditor: string | null }[]
+  >`
+    SELECT to_char(invoice_date, 'YYYY-MM') AS month, account_currency,
+           excel_row_matched AS row, creditor
+    FROM invoices
+    WHERE status = 'matched' AND excel_row_matched IS NOT NULL AND invoice_date IS NOT NULL
+  `;
+  return rows.map((r) => ({
+    month: r.month,
+    accountCurrency: r.account_currency ?? "USD",
+    row: r.row,
+    creditor: r.creditor,
+  }));
+}
+
 export async function listAllRowAssignments(opts: {
   assignee?: RowAssignee;
 }): Promise<RowAssignment[]> {
