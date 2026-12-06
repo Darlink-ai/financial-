@@ -151,20 +151,27 @@ function drawFooter(ctx: Ctx) {
   });
 }
 
+/** Destinataire imprimé sur toutes les factures. */
+const BILL_TO_LINES = [
+  "FameLink SA",
+  "Les Mengartes 37",
+  "2800 Delémont",
+  "Switzerland",
+];
+
 function drawBillTo(ctx: Ctx, y: number, align: "left" | "center" = "left") {
   const { page, regular, bold } = ctx;
-  const lines: Array<{ text: string; size: number; font: PDFFont; color: typeof INK }> = [
-    { text: "BILL TO", size: 7.5, font: regular, color: MUTED },
-    { text: "FameLink SA", size: 11, font: bold, color: INK },
-    { text: "Switzerland", size: 9, font: regular, color: MUTED },
-  ];
-  lines.forEach((l, i) => {
-    const yy = y - i * 14;
+
+  page.drawText("BILL TO", { x: MARGIN, y, size: 7.5, font: regular, color: MUTED });
+
+  BILL_TO_LINES.forEach((text, i) => {
+    const size = i === 0 ? 11 : 9;
+    const font = i === 0 ? bold : regular;
+    const color = i === 0 ? INK : MUTED;
+    const yy = y - 18 - i * 13;
     const x =
-      align === "center"
-        ? (PAGE_W - l.font.widthOfTextAtSize(l.text, l.size)) / 2
-        : MARGIN;
-    page.drawText(l.text, { x, y: yy, size: l.size, font: l.font, color: l.color });
+      align === "center" ? (PAGE_W - font.widthOfTextAtSize(text, size)) / 2 : MARGIN;
+    page.drawText(text, { x, y: yy, size, font, color });
   });
 }
 
@@ -222,7 +229,7 @@ function drawClassic(ctx: Ctx) {
 
   drawBillTo(ctx, 636);
 
-  const tableTop = 560;
+  const tableTop = 512;
   page.drawText("DESCRIPTION", { x: MARGIN, y: tableTop, size: 7.5, font: regular, color: MUTED });
   page.drawText("AMOUNT", {
     x: rightAt("AMOUNT", regular, 7.5, right),
@@ -374,10 +381,10 @@ function drawMinimal(ctx: Ctx) {
     color: MUTED,
   });
 
-  drawBillTo(ctx, nameY - 210);
+  drawBillTo(ctx, nameY - 205);
   page.drawText("No VAT applied.", {
     x: MARGIN,
-    y: nameY - 268,
+    y: nameY - 282,
     size: 8,
     font: regular,
     color: MUTED,
