@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { AlertTriangle, Check, ExternalLink, Layers, Loader2, Pencil, Shuffle, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ExternalLink, Layers, Loader2, Pencil, Shuffle, X } from "lucide-react";
 import { TEMPLATE_LABELS, isTemplate, nextTemplate, pickTemplate, type InvoiceTemplate } from "@/lib/invoice-templates";
 import { Modal } from "@/components/admin/Modal";
 
@@ -78,25 +78,41 @@ export function CreatedInvoices({
   onChanged: (message: string) => Promise<void>;
 }) {
   const [editing, setEditing] = useState<CreatedInvoice | null>(null);
+  // Replié par défaut : la liste peut compter des dizaines de lignes et
+  // repousse la liste « À créer » hors de l'écran.
+  const [open, setOpen] = useState(false);
 
   return (
     <section className="card overflow-hidden">
-      <div className="px-5 py-3 border-b border-border flex items-center gap-2">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="w-full px-5 py-3 border-b border-border flex items-center gap-2 text-left hover:bg-panel2/40 transition-colors"
+        title={open ? "Replier la liste" : "Déplier la liste"}
+      >
+        <ChevronDown
+          size={14}
+          className={
+            "text-muted shrink-0 transition-transform " + (open ? "" : "-rotate-90")
+          }
+        />
         <Check size={16} className="text-ok" />
         <div className="text-[13px] font-medium">Factures créées</div>
         <span className="text-[11px] text-muted ml-2">
           {rows.length} facture{rows.length > 1 ? "s" : ""}
         </span>
         <span className="text-[11px] text-muted ml-auto">
-          Logo, description et montant modifiables — le PDF est régénéré.
+          {open ? "Replier" : "Déplier"} — logo, description et montant modifiables
         </span>
-      </div>
+      </button>
 
-      {rows.length === 0 ? (
+      {!open ? null : rows.length === 0 ? (
         <div className="px-5 py-8 text-center text-muted text-[12px] italic">
           Aucune facture créée pour l’instant.
         </div>
       ) : (
+        <div className="max-h-[60vh] overflow-y-auto">
         <table className="w-full text-[13px] border-collapse">
           <thead className="border-b border-border">
             <tr>
@@ -168,6 +184,7 @@ export function CreatedInvoices({
             ))}
           </tbody>
         </table>
+        </div>
       )}
 
       {editing && (
