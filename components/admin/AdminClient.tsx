@@ -187,6 +187,18 @@ export function AdminClient() {
         </div>
       )}
 
+      {items !== null && (
+        <CreatedInvoices
+          rows={created}
+          pendingByKey={pendingByKey}
+          onChanged={async (message) => {
+            setNotice(message);
+            setError(null);
+            await reload();
+          }}
+        />
+      )}
+
       {items === null ? (
         <div className="px-1 py-10 text-muted text-[13px] flex items-center gap-2">
           <Loader2 size={14} className="animate-spin" /> Chargement…
@@ -243,17 +255,6 @@ export function AdminClient() {
         />
       )}
 
-      {items !== null && (
-        <CreatedInvoices
-          rows={created}
-          pendingByKey={pendingByKey}
-          onChanged={async (message) => {
-            setNotice(message);
-            setError(null);
-            await reload();
-          }}
-        />
-      )}
     </div>
   );
 }

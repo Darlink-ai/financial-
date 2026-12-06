@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Check, ExternalLink, Loader2, Pencil, X } from "lucide-react";
+import { AlertTriangle, Check, ExternalLink, Layers, Loader2, Pencil, X } from "lucide-react";
 
 const TH =
   "px-4 py-2.5 text-left text-[10px] uppercase tracking-wider text-muted font-medium whitespace-nowrap";
@@ -30,6 +30,25 @@ function swissDate(iso: string | null): string {
   const [y, m, d] = iso.split("-");
   if (!y || !m || !d) return iso;
   return `${d}.${m}.${y.slice(2)}`;
+}
+
+/** Description affichée : celle enregistrée, sinon celle générée par défaut.
+ *  Les factures créées avant l'ajout des surcharges n'ont pas de description
+ *  stockée — on affiche quand même celle du PDF. */
+function effectiveDescription(r: {
+  description: string | null;
+  invoiceDate: string | null;
+}): string {
+  if (r.description && r.description.trim()) return r.description;
+  if (!r.invoiceDate) return "Usage";
+  const d = new Date(`${r.invoiceDate}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return "Usage";
+  const label = d.toLocaleDateString("en-US", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+  return `Usage — ${label}`;
 }
 
 function money(amount: number | null, currency: string | null): string {
@@ -113,8 +132,11 @@ export function CreatedInvoices({
                     )}
                   </div>
                 </td>
-                <td className={`${TD} max-w-[320px] truncate`} title={r.description ?? undefined}>
-                  {r.description ?? "—"}
+                <td
+                  className={`${TD} max-w-[320px] truncate`}
+                  title={effectiveDescription(r)}
+                >
+                  {effectiveDescription(r)}
                 </td>
                 <td className={`${TD} text-right tabular-nums whitespace-nowrap font-medium`}>
                   {money(r.amount, r.currency)}
@@ -149,6 +171,13 @@ export function CreatedInvoices({
         <EditDialog
           invoice={editing}
           pendingCount={editing.creditorKey ? pendingByKey.get(editing.creditorKey) ?? 0 : 0}
+          siblingCount={
+            editing.creditorKey
+              ? rows.filter(
+                  (r) => r.id !== editing.id && r.creditorKey === editing.creditorKey,
+                ).length
+              : 0
+          }
           onClose={() => setEditing(null)}
           onSaved={async (message) => {
             setEditing(null);
@@ -163,16 +192,19 @@ export function CreatedInvoices({
 function EditDialog({
   invoice,
   pendingCount,
+  siblingCount,
   onClose,
   onSaved,
 }: {
   invoice: CreatedInvoice;
   pendingCount: number;
+  /** Autres factures déjà créées pour le même débiteur. */
+  siblingCount: number;
   onClose: () => void;
   onSaved: (message: string) => Promise<void>;
 }) {
   const [amount, setAmount] = useState(invoice.amount != null ? String(invoice.amount) : "");
-  const [description, setDescription] = useState(invoice.description ?? "");
+  const [description, setDescription] = useState(effectiveDescription(invoice));
   const [logo, setLogo] = useState<{ b64: string; mime: string; preview: string } | null>(null);
   const [removeLogo, setRemoveLogo] = useState(false);
   const [saveAsDefault, setSaveAsDefault] = useState(pendingCount > 0);
@@ -210,11 +242,16 @@ function EditDialog({
     setRemoveLogo(false);
   }
 
-  async function save() {
+  async function save(applyAll = false) {
     setBusy(true);
     setError(null);
     try {
-      const body: Record<string, unknown> = { id: invoice.id, saveAsDefault };
+      const body: Record<string, unknown> = {
+        id: invoice.id,
+        // Appliquer aux autres implique de mémoriser le modèle.
+        saveAsDefault: applyAll ? true : saveAsDefault,
+        applyToExisting: applyAll,
+      };
       body.description = description;
       if (amount.trim() !== "") {
         const n = Number(amount.replace(",", "."));
@@ -238,6 +275,9 @@ function EditDialog({
         number?: string;
         uploadedToDrive?: boolean;
         uploadReason?: string;
+        appliedToExisting?: number;
+        applyFailed?: number;
+        applyCapped?: boolean;
       };
       if (!res.ok) {
         setError(payload.message ?? `Enregistrement impossible (HTTP ${res.status}).`);
@@ -246,7 +286,18 @@ function EditDialog({
       const where = payload.uploadedToDrive
         ? "PDF et Drive mis à jour"
         : `PDF mis à jour, Drive inchangé${payload.uploadReason ? ` (${payload.uploadReason})` : ""}`;
-      await onSaved(`Facture ${payload.number ?? invoice.id} modifiée — ${where}.`);
+      const others = payload.appliedToExisting
+        ? ` ${payload.appliedToExisting} autre${payload.appliedToExisting > 1 ? "s" : ""} facture${payload.appliedToExisting > 1 ? "s" : ""} du même débiteur régénérée${payload.appliedToExisting > 1 ? "s" : ""}.`
+        : "";
+      const fails = payload.applyFailed
+        ? ` ${payload.applyFailed} ont échoué.`
+        : "";
+      const capped = payload.applyCapped
+        ? " Limite de 40 factures atteinte — relance pour finir."
+        : "";
+      await onSaved(
+        `Facture ${payload.number ?? invoice.id} modifiée — ${where}.${others}${fails}${capped}`,
+      );
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -374,10 +425,21 @@ function EditDialog({
           </div>
         )}
 
-        <div className="flex items-center justify-end gap-2 pt-1">
+        <div className="flex items-center justify-end gap-2 pt-1 flex-wrap">
           <button onClick={onClose} className="btn" disabled={busy}>
             Annuler
           </button>
+          {siblingCount > 0 && (
+            <button
+              onClick={() => void save(true)}
+              className="btn"
+              disabled={busy}
+              title="Enregistrer cette facture et régénérer les autres factures du même débiteur"
+            >
+              <Layers size={13} />
+              Appliquer aux {siblingCount} autre{siblingCount > 1 ? "s" : ""}
+            </button>
+          )}
           <button onClick={() => void save()} className="btn btn-primary" disabled={busy}>
             {busy ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
             Enregistrer

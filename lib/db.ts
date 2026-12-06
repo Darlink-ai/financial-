@@ -12,6 +12,7 @@ import type {
 } from "./types";
 import { DEFAULT_FEE_RATES, EMPTY_TX_COUNTS } from "./types";
 import { initialData } from "./mock-data";
+import { merchantKey } from "./creditor-key";
 
 // Ordre de priorité :
 // 1. DATABASE_URL — override manuel (gagne sur tout, utile si une intégration
@@ -1833,6 +1834,10 @@ export async function listSelfInvoices(limit = 200): Promise<SelfInvoiceRow[]> {
 
   return rows.map((r) => {
     const meta = mapSelfMeta(r.self_invoice);
+    // Factures créées avant l'ajout de `self_invoice` : on recalcule la clé
+    // depuis le créditeur pour qu'elles restent éditables et regroupables.
+    const rawKey = meta.creditorKey ?? meta.label ?? r.creditor ?? "";
+    const creditorKey = rawKey ? merchantKey(rawKey) : null;
     return {
       id: r.id,
       creditor: r.creditor,
@@ -1847,7 +1852,7 @@ export async function listSelfInvoices(limit = 200): Promise<SelfInvoiceRow[]> {
       number: r.attachment?.name ? r.attachment.name.replace(/\.pdf$/i, "") : null,
       description: meta.description,
       hasLogo: meta.logoPresent,
-      creditorKey: meta.creditorKey,
+      creditorKey,
       label: meta.label,
     };
   });

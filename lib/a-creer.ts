@@ -26,6 +26,7 @@ import {
   getMerchantDefault,
   getSelfInvoiceMeta,
   insertIncomingInvoice,
+  listSelfInvoices,
   replaceInvoiceAttachment,
   setSelfInvoiceMeta,
   updateInvoice,
@@ -360,6 +361,8 @@ export type EditSelfInvoiceInput = {
   logo?: { b64: string; mime: string } | null;
   /** Mémorise logo + description comme modèle du débiteur. */
   saveAsDefault?: boolean;
+  /** Applique aussi le modèle à toutes les factures déjà créées du débiteur. */
+  applyToExisting?: boolean;
 };
 
 export type EditedSelfInvoice = {
@@ -373,6 +376,10 @@ export type EditedSelfInvoice = {
   uploadedToDrive: boolean;
   drivePath: string | null;
   uploadReason?: string;
+  /** Nombre d'autres factures du même débiteur régénérées. */
+  appliedToExisting: number;
+  applyFailed: number;
+  applyCapped: boolean;
 };
 
 /**
@@ -388,9 +395,13 @@ export async function editSelfInvoice(
   const invoice = data.invoice;
 
   const meta = await getSelfInvoiceMeta(id);
+  // Repli pour les factures créées avant l'ajout des métadonnées (pas de
+  // `creditorKey`) et pour les cas où le créditeur est vide : l'édition doit
+  // rester possible dans tous les cas.
   const creditorKey =
-    meta.creditorKey ?? merchantKey(meta.label ?? invoice.creditor ?? "");
-  if (!creditorKey) return null;
+    meta.creditorKey ||
+    merchantKey(meta.label ?? invoice.creditor ?? "") ||
+    `invoice:${id}`;
 
   // Montant : validé, et seulement s'il change vraiment.
   if (input.amount !== undefined && input.amount !== null) {
@@ -443,6 +454,19 @@ export async function editSelfInvoice(
   const regenerated = await regenerateSelfInvoice(id, meta.domain);
   if (!regenerated) return null;
 
+  // Application en masse aux autres factures déjà créées de ce débiteur.
+  const applied = input.applyToExisting
+    ? await applyMerchantDefaultsToInvoices({
+        creditorKey,
+        exceptId: id,
+        description,
+        invoiceDate: invoice.invoiceDate,
+        logoB64,
+        logoMime,
+        logoDisabled,
+      })
+    : { updated: 0, failed: 0, capped: false };
+
   return {
     id,
     number: regenerated.number,
@@ -454,7 +478,66 @@ export async function editSelfInvoice(
     uploadedToDrive: regenerated.uploadedToDrive,
     drivePath: regenerated.drivePath,
     uploadReason: regenerated.uploadReason,
+    appliedToExisting: applied.updated,
+    applyFailed: applied.failed,
+    applyCapped: applied.capped,
   };
+}
+
+/** Au-delà, on renvoie `capped` et l'utilisateur relance (limite Vercel). */
+const APPLY_BATCH_LIMIT = 40;
+
+/**
+ * Applique une description + un logo à toutes les factures reconstituées
+ * d'un même débiteur, en régénérant chaque PDF et son fichier Drive.
+ * Le montant n'est jamais touché.
+ */
+export async function applyMerchantDefaultsToInvoices(opts: {
+  creditorKey: string;
+  exceptId: string;
+  /** Description effective de la facture éditée (sera templatisée). */
+  description: string | null;
+  /** Date de la facture éditée, pour la templatisation du mois. */
+  invoiceDate: string | null;
+  logoB64: string | null;
+  logoMime: string | null;
+  logoDisabled: boolean;
+  limit?: number;
+}): Promise<{ updated: number; failed: number; capped: boolean }> {
+  const limit = opts.limit ?? APPLY_BATCH_LIMIT;
+  const all = await listSelfInvoices(500);
+  const targets = all.filter(
+    (r) => r.creditorKey === opts.creditorKey && r.id !== opts.exceptId,
+  );
+  const capped = targets.length > limit;
+  const template = toDefaultTemplate(opts.description, opts.invoiceDate);
+
+  let updated = 0;
+  let failed = 0;
+  for (const t of targets.slice(0, limit)) {
+    try {
+      const meta = await getSelfInvoiceMeta(t.id);
+      const description =
+        template && t.invoiceDate
+          ? fromDefaultTemplate(template, t.invoiceDate)
+          : meta.description;
+      await setSelfInvoiceMeta(t.id, {
+        ...meta,
+        creditorKey: opts.creditorKey,
+        description,
+        logoB64: opts.logoB64,
+        logoMime: opts.logoMime,
+        logoDisabled: opts.logoDisabled,
+      });
+      const ok = await regenerateSelfInvoice(t.id, meta.domain);
+      if (ok) updated++;
+      else failed++;
+    } catch (e) {
+      console.warn("[a-creer] apply to existing failed", t.id, (e as Error).message);
+      failed++;
+    }
+  }
+  return { updated, failed, capped };
 }
 
 /**

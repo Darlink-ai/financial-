@@ -5,7 +5,7 @@ import { isAdmin } from "@/lib/require-admin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 const MAX_LOGO_BYTES = 400 * 1024;
 
@@ -17,6 +17,7 @@ const MAX_LOGO_BYTES = 400 * 1024;
  *   description?: string,       // nouvelle position
  *   logo?: { b64, mime } | null // null = retirer le logo
  *   saveAsDefault?: boolean     // mémoriser logo + description pour ce débiteur
+ *   applyToExisting?: boolean   // régénérer aussi les autres factures du débiteur
  * }
  *
  * Régénère le PDF et réécrit le fichier Drive.
@@ -32,6 +33,7 @@ export async function POST(req: Request) {
     description?: string | null;
     logo?: { b64?: string; mime?: string } | null;
     saveAsDefault?: boolean;
+    applyToExisting?: boolean;
   };
 
   const id = typeof body.id === "string" ? body.id : "";
@@ -79,11 +81,14 @@ export async function POST(req: Request) {
   }
 
   try {
+    const applyToExisting = body.applyToExisting === true;
     const edited = await editSelfInvoice(id, {
       amount,
       description: body.description === undefined ? undefined : body.description,
       logo,
-      saveAsDefault: body.saveAsDefault === true,
+      // Appliquer aux autres implique de mémoriser le modèle.
+      saveAsDefault: body.saveAsDefault === true || applyToExisting,
+      applyToExisting,
     });
     if (!edited) {
       return NextResponse.json({ error: "not_found" }, { status: 404 });
