@@ -224,6 +224,9 @@ export function AdminClient() {
               delete next[key];
               return next;
             });
+            // Recharge la liste : la colonne « Montant affiché » doit
+            // refléter la surcharge qu'on vient d'enregistrer.
+            await reload();
             if (hadPreview) await generate(row);
             setNotice(message);
           }}
@@ -254,6 +257,11 @@ export function AdminClient() {
           items={items}
           query={query}
           emptyLabel="Aucune facture à créer pour l’instant."
+          // Montant réellement imprimé : la surcharge si elle existe, sinon
+          // le débit du relevé. Le tableau le met en évidence quand il diffère.
+          displayAmount={(r) =>
+            r.selfInvoice?.amount ?? (r.amount != null ? Math.abs(r.amount) : null)
+          }
           renderRowActions={(r) => {
             const key = keyOf(r);
             const href = previews[key];

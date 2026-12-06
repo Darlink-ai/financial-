@@ -161,9 +161,18 @@ export type RowAssignmentEnriched = {
   description: string;
   /** Nom affiché, comme dans le tableau Rapprochement Excel. */
   label: string;
+  /** Montant débité sur le relevé (négatif). */
   amount: number | null;
   date: string;
   matchedCreditor: string | null;
+  /** Saisies faites avant création (montant affiché, description, logo). */
+  selfInvoice: {
+    amount: number | null;
+    description: string | null;
+    logoB64: string | null;
+    logoMime: string | null;
+    logoDisabled: boolean;
+  };
 };
 
 export async function enrichAssignments(
@@ -177,6 +186,7 @@ export async function enrichAssignments(
     assignedAt: string;
     autoCascaded: boolean;
     problem: boolean;
+    selfInvoice?: RowAssignmentEnriched["selfInvoice"];
   }>,
 ): Promise<RowAssignmentEnriched[]> {
   if (assignments.length === 0) return [];
@@ -218,6 +228,13 @@ export async function enrichAssignments(
     }
     out.push({
       ...a,
+      selfInvoice: a.selfInvoice ?? {
+        amount: null,
+        description: null,
+        logoB64: null,
+        logoMime: null,
+        logoDisabled: false,
+      },
       description,
       label: shortDescription(description),
       amount,

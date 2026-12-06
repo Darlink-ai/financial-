@@ -36,6 +36,14 @@ export type Enriched = {
   amount: number | null;
   date: string;
   matchedCreditor: string | null;
+  /** Surcharges saisies avant création de la facture. */
+  selfInvoice?: {
+    amount: number | null;
+    description: string | null;
+    logoB64: string | null;
+    logoMime: string | null;
+    logoDisabled: boolean;
+  } | null;
 };
 
 const MONTHS_FR = [
@@ -62,6 +70,7 @@ export function RowTasksTable({
   onAction,
   onAskSend,
   renderRowActions,
+  displayAmount,
   emptyLabel = "Aucune tâche pour l’instant.",
 }: {
   title: string;
@@ -74,6 +83,9 @@ export function RowTasksTable({
   onAskSend?: (a: Enriched, to: Assignee, count: number) => void;
   /** Remplace la colonne d'actions par défaut (select « Action… »). */
   renderRowActions?: (r: Enriched) => ReactNode;
+  /** Si fourni, ajoute une colonne « Montant affiché » (montant imprimé
+   *  sur la facture, qui peut différer du débit bancaire). */
+  displayAmount?: (r: Enriched) => number | null;
   emptyLabel?: string;
 }) {
   const sameName = useMemo(() => {
@@ -148,7 +160,10 @@ export function RowTasksTable({
                     <th className={`${TH} w-20`}>Compte</th>
                     <th className={`${TH} w-28`}>Date</th>
                     <th className={TH}>Description</th>
-                    <th className={`${TH} text-right w-36`}>Montant</th>
+                    <th className={`${TH} text-right w-32`}>Montant</th>
+                    {displayAmount && (
+                      <th className={`${TH} text-right w-36`}>Montant affiché</th>
+                    )}
                     <th className={`${TH} w-[190px]`}></th>
                   </tr>
                 </thead>
@@ -189,6 +204,26 @@ export function RowTasksTable({
                       >
                         {formatSignedAmount(r.amount)}
                       </td>
+                      {displayAmount && (
+                        <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>
+                          {(() => {
+                            const shown = displayAmount(r);
+                            if (shown == null) {
+                              return <span className="text-muted">—</span>;
+                            }
+                            const bank = r.amount != null ? Math.abs(r.amount) : null;
+                            const differs = bank == null || Math.abs(shown - bank) > 0.005;
+                            return (
+                              <span className={differs ? "font-medium text-accent" : "text-muted"}>
+                                {new Intl.NumberFormat("fr-CH", {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
+                                }).format(shown)}
+                              </span>
+                            );
+                          })()}
+                        </td>
+                      )}
                       <td className={`${TD} text-right`}>
                         {renderRowActions ? (
                           renderRowActions(r)
