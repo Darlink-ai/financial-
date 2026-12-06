@@ -35,6 +35,7 @@ export async function POST(req: Request) {
     saveAsDefault?: boolean;
     applyToExisting?: boolean;
     applyAmount?: boolean;
+    template?: string | null;
   };
 
   const id = typeof body.id === "string" ? body.id : "";
@@ -91,6 +92,7 @@ export async function POST(req: Request) {
       saveAsDefault: body.saveAsDefault === true || applyToExisting,
       applyToExisting,
       applyAmount: body.applyAmount === true,
+      template: body.template === undefined ? undefined : (body.template as never),
     });
     if (!edited) {
       return NextResponse.json({ error: "not_found" }, { status: 404 });

@@ -1,7 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, Layers, Loader2, X } from "lucide-react";
+import { Check, Layers, Loader2, Shuffle, X } from "lucide-react";
+import {
+  TEMPLATE_LABELS,
+  isTemplate,
+  nextTemplate,
+  pickTemplate,
+  type InvoiceTemplate,
+} from "@/lib/invoice-templates";
 import { Modal } from "@/components/admin/Modal";
 
 /**
@@ -31,6 +38,8 @@ export function EditPendingDialog({
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
   const [hasLogo, setHasLogo] = useState(false);
+  const [issuer, setIssuer] = useState("");
+  const [template, setTemplate] = useState<InvoiceTemplate>("classic");
   const [logo, setLogo] = useState<{ b64: string; mime: string; preview: string } | null>(null);
   const [removeLogo, setRemoveLogo] = useState(false);
   const [applyAmount, setApplyAmount] = useState(true);
@@ -52,6 +61,8 @@ export function EditPendingDialog({
           amount?: number;
           description?: string;
           hasLogo?: boolean;
+          issuerName?: string;
+          template?: string;
           message?: string;
         };
         if (cancelled) return;
@@ -61,6 +72,10 @@ export function EditPendingDialog({
           setAmount(data.amount != null ? String(data.amount) : "");
           setDescription(data.description ?? "");
           setHasLogo(data.hasLogo === true);
+          setIssuer(data.issuerName ?? "");
+          setTemplate(
+            isTemplate(data.template) ? data.template : pickTemplate(`INV-${month}-${rowNumber}`),
+          );
         }
       } catch (e) {
         if (!cancelled) setError((e as Error).message);
@@ -106,6 +121,8 @@ export function EditPendingDialog({
         description,
         applyToDebtor,
         applyAmount,
+        issuerName: issuer,
+        template,
       };
       if (amount.trim() !== "") {
         const n = Number(amount.replace(",", "."));
@@ -189,6 +206,37 @@ export function EditPendingDialog({
               placeholder="Usage — August 2026"
             />
           </label>
+
+          <label className="block space-y-1">
+            <span className="text-[11px] text-muted">Nom sur la facture</span>
+            <input
+              type="text"
+              value={issuer}
+              onChange={(e) => setIssuer(e.target.value)}
+              className="input w-full"
+              placeholder="Nom de l’émetteur (ex. Commento)"
+            />
+            <span className="block text-[10.5px] text-muted leading-snug">
+              Par défaut le libellé de la banque. À changer si le débit vient d’un
+              intermédiaire (ex. « PIXEL LEAD » payé pour Commento) — le logo est
+              recherché sur ce nom.
+            </span>
+          </label>
+
+          <div className="space-y-1">
+            <div className="text-[11px] text-muted">Mise en page</div>
+            <div className="flex items-center gap-2">
+              <span className="text-[12px] font-medium">{TEMPLATE_LABELS[template]}</span>
+              <button
+                type="button"
+                onClick={() => setTemplate(nextTemplate(template))}
+                className="btn !py-1 !px-2 text-[12px] ml-auto"
+                title="Passer à une autre mise en page"
+              >
+                <Shuffle size={12} /> Autre mise en page
+              </button>
+            </div>
+          </div>
 
           <div className="space-y-2">
             <div className="text-[11px] text-muted">Logo</div>

@@ -33,6 +33,8 @@ export async function POST(req: Request) {
     logo?: { b64?: string; mime?: string } | null;
     applyToDebtor?: boolean;
     applyAmount?: boolean;
+    issuerName?: string | null;
+    template?: string | null;
   };
 
   const month = body.month ?? "";
@@ -83,6 +85,8 @@ export async function POST(req: Request) {
       logo,
       applyToDebtor: body.applyToDebtor === true,
       applyAmount: body.applyAmount !== false,
+      issuerName: body.issuerName === undefined ? undefined : body.issuerName,
+      template: body.template === undefined ? undefined : (body.template as never),
     });
     if (!edited) {
       return NextResponse.json(

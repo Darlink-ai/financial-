@@ -47,6 +47,9 @@ import { resolveMerchant, type Merchant } from "./merchants";
 import {
   buildSelfInvoicePdf,
   fetchMerchantLogo,
+  isTemplate,
+  pickTemplate,
+  type InvoiceTemplate,
   type LogoImage,
 } from "./self-invoice";
 import type { AccountCurrency } from "./types";
@@ -188,6 +191,7 @@ export type ResolvedRowInvoice = {
   description: string;
   /** Montant effectif (surcharge de la ligne, sinon montant du relevé). */
   amount: number;
+  template: InvoiceTemplate;
 };
 
 export type BuiltSelfInvoice = ResolvedRowInvoice & { pdf: Uint8Array };
@@ -210,7 +214,16 @@ export async function resolveRowInvoice(
   // Saisies faites avant la création de la facture : elles gagnent sur le
   // modèle du débiteur, qui gagne sur les valeurs par défaut.
   const override = await getRowSelfOverride(month, accountCurrency, rowNumber);
-  const merchant = await resolveMerchant(row.label || row.description);
+
+  // Nom sur la facture : si l'utilisateur en impose un (« Commento » payé
+  // sous le libellé « PIXEL LEAD »), c'est lui qui fait foi, et on cherche
+  // le logo sur CE nom, pas sur le libellé bancaire.
+  const issuerName = override.issuerName?.trim() || null;
+  const baseMerchant = await resolveMerchant(row.label || row.description);
+  const merchant: Merchant = issuerName
+    ? { name: issuerName, domain: (await resolveMerchant(issuerName)).domain }
+    : baseMerchant;
+
   const logo = await resolveLogo({
     ownB64: override.logoB64,
     ownMime: override.logoMime,
@@ -220,6 +233,9 @@ export async function resolveRowInvoice(
   });
 
   const number = selfInvoiceNumber(row);
+  const template: InvoiceTemplate = isTemplate(override.template)
+    ? override.template
+    : pickTemplate(number);
   const amount = override.amount ?? row.amount;
   const description = override.description?.trim()
     ? override.description
@@ -227,7 +243,7 @@ export async function resolveRowInvoice(
       ? fromDefaultTemplate(defaults.description, row.dateIso)
       : lineDescription(row);
 
-  return { row, merchant, logo, creditorKey, number, description, amount };
+  return { row, merchant, logo, creditorKey, number, description, amount, template };
 }
 
 /** Génère le PDF sans rien persister. */
@@ -247,6 +263,7 @@ export async function buildSelfInvoice(
     amount: resolved.amount,
     currency: resolved.row.accountCurrency,
     description: resolved.description,
+    template: resolved.template,
   });
 
   return { ...resolved, pdf };
@@ -348,6 +365,7 @@ export async function createSelfInvoice(
     logoMime: null,
     logoDisabled: false,
     logoPresent: built.logo != null,
+    template: built.template,
   });
 
   // 4. Drive + passage en `matched` (best effort : une facture sans Drive
@@ -391,6 +409,10 @@ export type EditPendingRowInput = {
   applyToDebtor?: boolean;
   /** Propage aussi le montant aux autres lignes du débiteur (défaut : oui). */
   applyAmount?: boolean;
+  /** Nom imposé sur la facture (remplace le libellé bancaire). */
+  issuerName?: string | null;
+  /** Mise en page (null = automatique). */
+  template?: InvoiceTemplate | null;
 };
 
 export type EditedPendingRow = {
@@ -427,6 +449,12 @@ export async function editPendingRow(
     patch.logoB64 = input.logo?.b64 ?? null;
     patch.logoMime = input.logo?.mime ?? null;
     patch.logoDisabled = input.logo == null;
+  }
+  if (input.issuerName !== undefined) {
+    patch.issuerName = (input.issuerName ?? "").trim() || null;
+  }
+  if (input.template !== undefined) {
+    patch.template = isTemplate(input.template) ? input.template : null;
   }
   const override = await setRowSelfOverride(month, accountCurrency, rowNumber, patch);
 
@@ -498,6 +526,8 @@ export type EditSelfInvoiceInput = {
   applyToExisting?: boolean;
   /** Propage aussi le montant aux autres factures (défaut : non). */
   applyAmount?: boolean;
+  /** Change la mise en page (null = on garde). */
+  template?: InvoiceTemplate | null;
 };
 
 export type EditedSelfInvoice = {
@@ -569,6 +599,7 @@ export async function editSelfInvoice(
     logoB64,
     logoMime,
     logoDisabled,
+    template: isTemplate(input.template) ? input.template : meta.template,
   });
 
   if (input.saveAsDefault) {
@@ -720,6 +751,10 @@ export async function regenerateSelfInvoice(
     domain,
   });
 
+  const template: InvoiceTemplate = isTemplate(meta.template)
+    ? meta.template
+    : pickTemplate(number);
+
   const pdf = await buildSelfInvoicePdf({
     merchant: { name: invoice.creditor ?? meta.label ?? "Supplier", domain },
     logo,
@@ -728,6 +763,7 @@ export async function regenerateSelfInvoice(
     amount: invoice.amount ?? 0,
     currency: invoice.currency ?? invoice.accountCurrency,
     description,
+    template,
   });
 
   await setSelfInvoiceMeta(id, { ...meta, creditorKey, logoPresent: logo != null });

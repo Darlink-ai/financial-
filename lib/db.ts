@@ -1393,6 +1393,10 @@ export type RowSelfOverride = {
   logoB64: string | null;
   logoMime: string | null;
   logoDisabled: boolean;
+  /** Nom qui figurera sur la facture (à la place du libellé bancaire). */
+  issuerName: string | null;
+  /** Mise en page choisie ("classic" | "minimal" | "band" | "serif"). */
+  template: string | null;
 };
 
 export const EMPTY_ROW_OVERRIDE: RowSelfOverride = {
@@ -1401,6 +1405,8 @@ export const EMPTY_ROW_OVERRIDE: RowSelfOverride = {
   logoB64: null,
   logoMime: null,
   logoDisabled: false,
+  issuerName: null,
+  template: null,
 };
 
 export function mapRowSelfOverride(raw: unknown): RowSelfOverride {
@@ -1414,6 +1420,8 @@ export function mapRowSelfOverride(raw: unknown): RowSelfOverride {
     logoB64: str(o.logoB64),
     logoMime: str(o.logoMime),
     logoDisabled: o.logoDisabled === true,
+    issuerName: str(o.issuerName),
+    template: str(o.template),
   };
 }
 
@@ -1741,6 +1749,8 @@ export type SelfInvoiceMeta = {
   logoDisabled: boolean;
   /** true = le dernier PDF généré porte effectivement un logo. */
   logoPresent: boolean;
+  /** Mise en page du PDF. */
+  template: string | null;
 };
 
 const EMPTY_META: SelfInvoiceMeta = {
@@ -1752,6 +1762,7 @@ const EMPTY_META: SelfInvoiceMeta = {
   logoMime: null,
   logoDisabled: false,
   logoPresent: false,
+  template: null,
 };
 
 function mapSelfMeta(raw: unknown): SelfInvoiceMeta {
@@ -1767,6 +1778,7 @@ function mapSelfMeta(raw: unknown): SelfInvoiceMeta {
     logoMime: str(o.logoMime),
     logoDisabled: o.logoDisabled === true,
     logoPresent: o.logoPresent === true,
+    template: str(o.template),
   };
 }
 
@@ -1880,6 +1892,7 @@ export type SelfInvoiceRow = {
   hasLogo: boolean;
   creditorKey: string | null;
   label: string | null;
+  template: string | null;
 };
 
 /** Factures reconstituées, les plus récentes d'abord. */
@@ -1933,6 +1946,7 @@ export async function listSelfInvoices(limit = 200): Promise<SelfInvoiceRow[]> {
       hasLogo: meta.logoPresent,
       creditorKey,
       label: meta.label,
+      template: meta.template,
     };
   });
 }

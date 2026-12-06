@@ -151,14 +151,26 @@ Le domaine doit être le site officiel de la marque (ex: runpod.io).`;
   }
 }
 
+// Mémo par instance : un même émetteur revient souvent (création en masse,
+// ouverture du formulaire, aperçu) — inutile de rappeler le LLM à chaque fois.
+const memo = new Map<string, Merchant>();
+
 /** Résolution complète : statique → LLM → repli sans logo. */
 export async function resolveMerchant(label: string): Promise<Merchant> {
+  const key = label.trim().toLowerCase();
+  const cached = memo.get(key);
+  if (cached) return cached;
+
   const cleaned = cleanDescriptor(label);
   const hit = resolveMerchantStatic(cleaned) ?? resolveMerchantStatic(label);
-  if (hit) return hit;
+  if (hit) {
+    memo.set(key, hit);
+    return hit;
+  }
 
   const llm = await resolveMerchantWithLlm(cleaned || label);
-  if (llm) return llm;
-
-  return { name: titleCase(cleaned || label), domain: null };
+  const result = llm ?? { name: titleCase(cleaned || label), domain: null };
+  // On ne mémorise pas un échec du LLM : le prochain essai peut réussir.
+  if (llm) memo.set(key, result);
+  return result;
 }

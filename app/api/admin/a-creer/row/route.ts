@@ -44,6 +44,8 @@ export async function GET(req: Request) {
       description: resolved.description,
       currency: resolved.row.accountCurrency,
       creditor: resolved.merchant.name,
+      issuerName: resolved.merchant.name,
+      template: resolved.template,
       hasLogo: resolved.logo != null,
       creditorKey: resolved.creditorKey,
     });

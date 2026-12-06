@@ -1,7 +1,8 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { AlertTriangle, Check, ExternalLink, Layers, Loader2, Pencil, X } from "lucide-react";
+import { AlertTriangle, Check, ExternalLink, Layers, Loader2, Pencil, Shuffle, X } from "lucide-react";
+import { TEMPLATE_LABELS, isTemplate, nextTemplate, pickTemplate, type InvoiceTemplate } from "@/lib/invoice-templates";
 import { Modal } from "@/components/admin/Modal";
 
 const TH =
@@ -24,6 +25,7 @@ export type CreatedInvoice = {
   hasLogo: boolean;
   creditorKey: string | null;
   label: string | null;
+  template: string | null;
 };
 
 function swissDate(iso: string | null): string {
@@ -210,6 +212,9 @@ function EditDialog({
   const [removeLogo, setRemoveLogo] = useState(false);
   const [saveAsDefault, setSaveAsDefault] = useState(pendingCount > 0);
   const [applyAmountOnExisting, setApplyAmountOnExisting] = useState(false);
+  const [template, setTemplate] = useState<InvoiceTemplate>(
+    isTemplate(invoice.template) ? invoice.template : pickTemplate(invoice.number ?? invoice.id),
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -246,6 +251,7 @@ function EditDialog({
         saveAsDefault: applyAll ? true : saveAsDefault,
         applyToExisting: applyAll,
         applyAmount: applyAll ? applyAmountOnExisting : false,
+        template,
       };
       body.description = description;
       if (amount.trim() !== "") {
@@ -338,6 +344,21 @@ function EditDialog({
             placeholder="Usage — August 2026"
           />
         </label>
+
+        <div className="space-y-1">
+          <div className="text-[11px] text-muted">Mise en page</div>
+          <div className="flex items-center gap-2">
+            <span className="text-[12px] font-medium">{TEMPLATE_LABELS[template]}</span>
+            <button
+              type="button"
+              onClick={() => setTemplate(nextTemplate(template))}
+              className="btn !py-1 !px-2 text-[12px] ml-auto"
+              title="Passer à une autre mise en page — le PDF sera régénéré à l'enregistrement"
+            >
+              <Shuffle size={12} /> Autre mise en page
+            </button>
+          </div>
+        </div>
 
         <div className="space-y-2">
           <div className="text-[11px] text-muted">Logo</div>
