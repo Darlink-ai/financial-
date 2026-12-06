@@ -7,3 +7,5 @@ data/factura.db*
 supabase/.temp
 supabase/.branches
 tsconfig.tsbuildinfo
+.vercel
+.env*
