@@ -653,7 +653,11 @@ function EditDialog({
         template,
       };
       body.description = description;
-      body.issuerName = issuer.trim();
+      // On n'envoie le nom que s'il a réellement changé : sinon il écraserait
+      // le modèle du débiteur avec le nom actuel (ex. « PayPal »).
+      if (issuer.trim() && issuer.trim() !== (invoice.creditor ?? "")) {
+        body.issuerName = issuer.trim();
+      }
       if (amount.trim() !== "") {
         const n = Number(amount.replace(",", "."));
         if (!Number.isFinite(n) || n <= 0) {
