@@ -39,6 +39,7 @@ import {
   updateDriveAccessToken,
 } from "./db";
 import {
+  deleteDriveFile,
   findFileByName,
   findOrCreateFolder,
   replacePdfContent,
@@ -191,4 +192,26 @@ export async function replaceInvoiceOnDrive(
     drivePath: `/${cfg.rootFolderName}/${monthFolder}/${input.finalName}.pdf`,
     webViewLink: file.webViewLink,
   };
+}
+
+/**
+ * Supprime le PDF d'une facture sur Drive (retrouvé par son nom dans le
+ * dossier du mois). Sert à annuler une création en masse.
+ */
+export async function deleteInvoiceFromDrive(input: {
+  finalName: string;
+  invoiceDateIso: string;
+}): Promise<boolean> {
+  const accessToken = await getDriveAccessToken();
+  if (!accessToken) return false;
+  const cfg = await getDriveWithTokens();
+  if (!cfg) return false;
+
+  const rootId = await ensureRootFolderId(accessToken, cfg.rootFolderName, cfg.rootFolderId);
+  const monthFolder = monthFolderName(input.invoiceDateIso);
+  const monthId = await cachedFindOrCreate(accessToken, rootId, monthFolder);
+  const file = await findFileByName(accessToken, monthId, `${input.finalName}.pdf`);
+  if (!file) return false;
+  await deleteDriveFile(accessToken, file.id);
+  return true;
 }

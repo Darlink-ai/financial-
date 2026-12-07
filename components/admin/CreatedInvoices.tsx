@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import { AlertTriangle, Check, ChevronDown, ExternalLink, Layers, Loader2, Pencil, Shuffle, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ExternalLink, Layers, Loader2, Pencil, Shuffle, Trash2, X } from "lucide-react";
 import {
   isTemplate,
   nextTemplate,
@@ -88,6 +88,9 @@ export function CreatedInvoices({
   // repousse la liste « À créer » hors de l'écran.
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState<{ done: number; total: number } | null>(null);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -100,6 +103,66 @@ export function CreatedInvoices({
         .includes(q),
     );
   }, [rows, query]);
+
+  function toggleOne(id: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleAllVisible() {
+    setSelected((prev) => {
+      const all = visible.every((r) => prev.has(r.id));
+      if (all) return new Set();
+      return new Set(visible.map((r) => r.id));
+    });
+  }
+
+  async function removeSelected() {
+    setConfirmDelete(false);
+    const ids = [...selected];
+    if (ids.length === 0) return;
+    setDeleting({ done: 0, total: ids.length });
+
+    let deleted = 0;
+    let drive = 0;
+    let failed = 0;
+    for (let i = 0; i < ids.length; i += 10) {
+      const chunk = ids.slice(i, i + 10);
+      try {
+        const res = await fetch("/api/admin/a-creer/delete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ids: chunk }),
+        });
+        const body = (await res.json().catch(() => ({}))) as {
+          deleted?: number;
+          driveDeleted?: number;
+          failed?: number;
+        };
+        if (res.ok) {
+          deleted += body.deleted ?? 0;
+          drive += body.driveDeleted ?? 0;
+          failed += body.failed ?? 0;
+        } else {
+          failed += chunk.length;
+        }
+      } catch {
+        failed += chunk.length;
+      }
+      setDeleting({ done: Math.min(i + 10, ids.length), total: ids.length });
+    }
+
+    setDeleting(null);
+    setSelected(new Set());
+    const parts = [`${deleted} facture${deleted > 1 ? "s" : ""} supprimée${deleted > 1 ? "s" : ""}`];
+    if (drive > 0) parts.push(`${drive} retirée${drive > 1 ? "s" : ""} de Drive`);
+    if (failed > 0) parts.push(`${failed} échec${failed > 1 ? "s" : ""}`);
+    await onChanged(`${parts.join(", ")}. Les lignes sont revenues dans « À créer ».`);
+  }
 
   return (
     <section className="card overflow-hidden">
@@ -138,6 +201,58 @@ export function CreatedInvoices({
         </div>
       )}
 
+      {open && (deleting || selected.size > 0) && (
+        <div className="px-5 py-2 border-b border-border flex items-center gap-3 flex-wrap bg-err/5">
+          {deleting ? (
+            <>
+              <Loader2 size={14} className="animate-spin text-err" />
+              <span className="text-[12.5px]">
+                Suppression en cours — {deleting.done} / {deleting.total}
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="text-[12.5px]">
+                {selected.size} facture{selected.size > 1 ? "s" : ""} sélectionnée
+                {selected.size > 1 ? "s" : ""}
+              </span>
+              <button
+                onClick={() => setSelected(new Set())}
+                className="btn !py-1 !px-2 text-[12px]"
+              >
+                Désélectionner
+              </button>
+              <button
+                onClick={() => setConfirmDelete(true)}
+                className="btn !py-1 !px-2 text-[12px] !text-err !border-err/40 ml-auto"
+              >
+                <Trash2 size={12} /> Supprimer ({selected.size})
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {confirmDelete && (
+        <Modal onClose={() => setConfirmDelete(false)} maxWidth="max-w-md">
+          <div className="text-[14px] font-medium">
+            Supprimer {selected.size} facture{selected.size > 1 ? "s" : ""} ?
+          </div>
+          <p className="text-[12.5px] text-muted leading-relaxed">
+            Le PDF est retiré du Drive et la facture est supprimée. Les lignes du relevé
+            reviennent dans « À créer » — tu pourras les revoir avant de les recréer.
+          </p>
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button onClick={() => setConfirmDelete(false)} className="btn">
+              Annuler
+            </button>
+            <button onClick={() => void removeSelected()} className="btn btn-primary">
+              <Trash2 size={13} /> Supprimer
+            </button>
+          </div>
+        </Modal>
+      )}
+
       {!open ? null : rows.length === 0 ? (
         <div className="px-5 py-8 text-center text-muted text-[12px] italic">
           Aucune facture créée pour l’instant.
@@ -147,6 +262,16 @@ export function CreatedInvoices({
         <table className="w-full text-[13px] border-collapse">
           <thead className="border-b border-border">
             <tr>
+              <th className={`${TH} w-10`}>
+                <input
+                  type="checkbox"
+                  className="cursor-pointer"
+                  checked={visible.length > 0 && visible.every((r) => selected.has(r.id))}
+                  onChange={toggleAllVisible}
+                  title="Tout sélectionner"
+                  aria-label="Tout sélectionner"
+                />
+              </th>
               <th className={`${TH} w-40`}>N°</th>
               <th className={`${TH} w-28`}>Date</th>
               <th className={TH}>Débiteur</th>
@@ -158,6 +283,15 @@ export function CreatedInvoices({
           <tbody>
             {visible.map((r) => (
               <tr key={r.id} className="border-b border-border/40 last:border-b-0 hover:bg-panel2">
+                <td className={`${TD} pr-0`}>
+                  <input
+                    type="checkbox"
+                    className="cursor-pointer"
+                    checked={selected.has(r.id)}
+                    onChange={() => toggleOne(r.id)}
+                    aria-label={`Sélectionner ${r.number ?? r.id}`}
+                  />
+                </td>
                 <td className={`${TD} text-muted font-mono text-[12px]`}>{r.number ?? "—"}</td>
                 <td className={`${TD} tabular-nums whitespace-nowrap`}>
                   {swissDate(r.invoiceDate)}

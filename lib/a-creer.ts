@@ -21,6 +21,7 @@ import { effectiveAmount } from "./amounts";
 import { uploadMatchedInvoiceToDrive } from "./auto-process";
 import { merchantKey } from "./creditor-key";
 import {
+  deleteInvoice,
   getDebtorInvoiceDefaults,
   getAllMappings,
   getExcelSheet,
@@ -57,7 +58,7 @@ import {
 } from "./self-invoice";
 import type { AccountCurrency } from "./types";
 import type { RowSelfOverride } from "./db";
-import { replaceInvoiceOnDrive } from "./upload-to-drive";
+import { deleteInvoiceFromDrive, replaceInvoiceOnDrive } from "./upload-to-drive";
 
 export type ToCreateRow = {
   month: string;
@@ -953,4 +954,49 @@ export async function bulkEditRows(
     }
   }
   return { updated, failed };
+}
+
+/**
+ * Annule des factures reconstituées : supprime le PDF sur Drive puis la
+ * facture. La ligne du relevé réapparaît dans « À créer » (son attribution
+ * n'a jamais été retirée), donc rien n'est perdu.
+ */
+export async function deleteSelfInvoices(
+  ids: string[],
+): Promise<{ deleted: number; driveDeleted: number; failed: number }> {
+  let deleted = 0;
+  let driveDeleted = 0;
+  let failed = 0;
+
+  for (const id of ids.slice(0, 40)) {
+    if (!id.startsWith("inv-self-")) {
+      failed++;
+      continue;
+    }
+    try {
+      const data = await getInvoiceWithAttachment(id).catch(() => null);
+      if (!data) {
+        failed++;
+        continue;
+      }
+      const inv = data.invoice;
+      if (inv.drivePath && inv.finalName && inv.invoiceDate) {
+        try {
+          const ok = await deleteInvoiceFromDrive({
+            finalName: inv.finalName,
+            invoiceDateIso: inv.invoiceDate,
+          });
+          if (ok) driveDeleted++;
+        } catch (e) {
+          console.warn("[a-creer] drive delete failed", id, (e as Error).message);
+        }
+      }
+      await deleteInvoice(id);
+      deleted++;
+    } catch (e) {
+      console.warn("[a-creer] delete failed", id, (e as Error).message);
+      failed++;
+    }
+  }
+  return { deleted, driveDeleted, failed };
 }
