@@ -7,6 +7,7 @@ import { CreatedInvoices, type CreatedInvoice } from "@/components/admin/Created
 import { EditPendingDialog } from "@/components/admin/EditPendingDialog";
 import { Modal } from "@/components/admin/Modal";
 import { AuditDialog } from "@/components/admin/AuditDialog";
+import { BulkEditDialog } from "@/components/admin/BulkEditDialog";
 
 type Created = {
   id: string;
@@ -41,6 +42,7 @@ export function AdminClient() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirmBulk, setConfirmBulk] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
+  const [bulkEditOpen, setBulkEditOpen] = useState(false);
   const [bulk, setBulk] = useState<{ done: number; total: number } | null>(null);
 
   async function reload() {
@@ -270,6 +272,20 @@ export function AdminClient() {
 
       {auditOpen && <AuditDialog onClose={() => setAuditOpen(false)} />}
 
+      {bulkEditOpen && selectedRows.length > 0 && (
+        <BulkEditDialog
+          items={selectedRows}
+          onClose={() => setBulkEditOpen(false)}
+          onDone={async (message) => {
+            setBulkEditOpen(false);
+            setPreviews({});
+            setError(null);
+            await reload();
+            setNotice(message);
+          }}
+        />
+      )}
+
       {error && (
         <div className="card border-err/40 bg-err/10 px-4 py-3 text-[12.5px] text-err">
           {error}
@@ -363,8 +379,15 @@ export function AdminClient() {
                 Désélectionner
               </button>
               <button
+                onClick={() => setBulkEditOpen(true)}
+                className="btn !py-1 !px-2 text-[12px] ml-auto"
+                title="Appliquer le même nom, la même description et le même design à toute la sélection"
+              >
+                <Pencil size={12} /> Modifier la sélection
+              </button>
+              <button
                 onClick={() => setConfirmBulk(true)}
-                className="btn btn-primary !py-1 !px-2 text-[12px] ml-auto"
+                className="btn btn-primary !py-1 !px-2 text-[12px]"
               >
                 <Check size={12} /> Créer tous ({selectedRows.length})
               </button>

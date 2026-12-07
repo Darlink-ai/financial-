@@ -893,3 +893,54 @@ export async function regenerateSelfInvoice(
     uploadReason,
   };
 }
+
+export type BulkRowEditPatch = {
+  issuerName?: string | null;
+  description?: string | null;
+  /** undefined = inchangé, null = retirer le logo. */
+  logo?: { b64: string; mime: string } | null;
+  template?: string | null;
+};
+
+/**
+ * Applique les mêmes valeurs à plusieurs lignes sélectionnées.
+ *
+ * Utile quand des débits distincts doivent produire la même facture type :
+ * les « PAYPAL *xxx » d'un même intermédiaire, par exemple. Chaque ligne
+ * garde son propre montant ; seuls le nom, la description, le logo et le
+ * design sont imposés.
+ */
+export async function bulkEditRows(
+  items: Array<{ month: string; currency: AccountCurrency; row: number }>,
+  patch: BulkRowEditPatch,
+): Promise<{ updated: number; failed: number }> {
+  const override: Partial<RowSelfOverride> = {};
+  if (patch.issuerName !== undefined) {
+    override.issuerName = (patch.issuerName ?? "").trim() || null;
+  }
+  if (patch.description !== undefined) {
+    override.description = (patch.description ?? "").trim() || null;
+  }
+  if (patch.logo !== undefined) {
+    override.logoB64 = patch.logo?.b64 ?? null;
+    override.logoMime = patch.logo?.mime ?? null;
+    override.logoDisabled = patch.logo == null;
+  }
+  if (patch.template !== undefined) {
+    override.template = isTemplate(patch.template) ? patch.template : null;
+  }
+  if (Object.keys(override).length === 0) return { updated: 0, failed: 0 };
+
+  let updated = 0;
+  let failed = 0;
+  for (const it of items.slice(0, 100)) {
+    try {
+      await setRowSelfOverride(it.month, it.currency, it.row, override);
+      updated++;
+    } catch (e) {
+      console.warn("[a-creer] bulk edit failed", it, (e as Error).message);
+      failed++;
+    }
+  }
+  return { updated, failed };
+}
