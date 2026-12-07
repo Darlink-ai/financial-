@@ -49,6 +49,7 @@ export async function POST(req: Request) {
     month?: string;
     currency?: string;
     row?: number;
+    draft?: boolean;
   };
   const month = body.month ?? "";
   const currency = (body.currency ?? "").toUpperCase() as AccountCurrency;
@@ -59,7 +60,9 @@ export async function POST(req: Request) {
   }
 
   try {
-    const created = await createSelfInvoice(month, currency, row);
+    const created = await createSelfInvoice(month, currency, row, {
+      draft: body.draft === true,
+    });
     if (!created) {
       return NextResponse.json(
         { error: "row_not_found", message: "Ligne introuvable, ou ce n'est pas un débit." },

@@ -352,6 +352,7 @@ export async function createSelfInvoice(
   month: string,
   accountCurrency: AccountCurrency,
   rowNumber: number,
+  opts?: { draft?: boolean },
 ): Promise<CreatedSelfInvoice | null> {
   const built = await buildSelfInvoice(month, accountCurrency, rowNumber);
   if (!built) return null;
@@ -432,7 +433,24 @@ export async function createSelfInvoice(
   // La mise en page choisie devient celle du débiteur, pour les suivantes.
   await upsertMerchantDefault({ creditorKey, template: built.template });
 
-  // 4. Drive + passage en `matched` (best effort : une facture sans Drive
+  // 4. Brouillon : on s'arrête là. La facture est ouvrable et modifiable,
+  //    rien ne part sur Drive tant que l'utilisateur n'a pas validé.
+  if (opts?.draft) {
+    await updateInvoice(id, { status: "draft", excelRowMatched: row.rowNumber });
+    return {
+      id,
+      number,
+      creditor: merchant.name,
+      folderCode,
+      folderLabel,
+      finalName,
+      uploadedToDrive: false,
+      drivePath: null,
+      uploadReason: "draft",
+    };
+  }
+
+  // 5. Drive + passage en `matched` (best effort : une facture sans Drive
   //    reste valable, elle est juste moins pratique à retrouver).
   let uploadedToDrive = false;
   let drivePath: string | null = null;
@@ -999,4 +1017,77 @@ export async function deleteSelfInvoices(
     }
   }
   return { deleted, driveDeleted, failed };
+}
+
+/** Envoie un brouillon sur Drive et le passe en « rapproché ». */
+export async function publishSelfInvoice(id: string): Promise<{
+  uploadedToDrive: boolean;
+  drivePath: string | null;
+  reason?: string;
+} | null> {
+  const data = await getInvoiceWithAttachment(id).catch(() => null);
+  if (!data) return null;
+
+  let uploadedToDrive = false;
+  let drivePath = data.invoice.drivePath;
+  let reason: string | undefined;
+  try {
+    const up = await uploadMatchedInvoiceToDrive(id);
+    uploadedToDrive = up.uploaded;
+    drivePath = up.drivePath ?? drivePath;
+    reason = up.reason;
+  } catch (e) {
+    reason = (e as Error).message;
+  }
+  const final = await updateInvoice(id, { status: "matched" });
+  return {
+    uploadedToDrive,
+    drivePath: drivePath ?? final?.drivePath ?? null,
+    reason,
+  };
+}
+
+/**
+ * Repasse des factures en brouillon : retire le PDF de Drive et remet le
+ * statut `draft`. La facture et ses réglages restent intacts — on peut la
+ * rouvrir, la corriger, puis la renvoyer.
+ */
+export async function unpublishSelfInvoices(
+  ids: string[],
+): Promise<{ reverted: number; driveDeleted: number; failed: number }> {
+  let reverted = 0;
+  let driveDeleted = 0;
+  let failed = 0;
+
+  for (const id of ids.slice(0, 20)) {
+    if (!id.startsWith("inv-self-")) {
+      failed++;
+      continue;
+    }
+    try {
+      const data = await getInvoiceWithAttachment(id).catch(() => null);
+      if (!data) {
+        failed++;
+        continue;
+      }
+      const inv = data.invoice;
+      if (inv.drivePath && inv.finalName && inv.invoiceDate) {
+        try {
+          const ok = await deleteInvoiceFromDrive({
+            finalName: inv.finalName,
+            invoiceDateIso: inv.invoiceDate,
+          });
+          if (ok) driveDeleted++;
+        } catch (e) {
+          console.warn("[a-creer] drive delete failed", id, (e as Error).message);
+        }
+      }
+      await updateInvoice(id, { status: "draft", drivePath: null });
+      reverted++;
+    } catch (e) {
+      console.warn("[a-creer] unpublish failed", id, (e as Error).message);
+      failed++;
+    }
+  }
+  return { reverted, driveDeleted, failed };
 }

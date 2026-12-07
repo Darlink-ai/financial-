@@ -5,6 +5,7 @@ const map: Record<InvoiceStatus, { label: string; tone: "info" | "warn" | "ok" |
   analyzing: { label: "Analyse…", tone: "info" },
   classified: { label: "Classée", tone: "info" },
   renamed: { label: "Renommée", tone: "info" },
+  draft: { label: "Brouillon", tone: "warn" },
   uploaded: { label: "Sur Drive", tone: "ok" },
   matched: { label: "Excel ✓", tone: "ok" },
   manual: { label: "Manuel", tone: "warn" },

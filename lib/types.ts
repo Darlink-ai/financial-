@@ -10,6 +10,9 @@ export type InvoiceStatus =
   | "analyzing"
   | "classified"
   | "renamed"
+  /** Brouillon : facture reconstituée générée mais pas encore envoyée sur
+   *  Drive. Ouvrable, modifiable, puis validée. */
+  | "draft"
   | "uploaded"
   | "matched"
   | "manual"

@@ -1492,7 +1492,8 @@ export async function listMatchedRowKeys(): Promise<
     SELECT to_char(invoice_date, 'YYYY-MM') AS month, account_currency,
            excel_row_matched AS row, creditor
     FROM invoices
-    WHERE status = 'matched' AND excel_row_matched IS NOT NULL AND invoice_date IS NOT NULL
+    WHERE status IN ('matched', 'draft')
+      AND excel_row_matched IS NOT NULL AND invoice_date IS NOT NULL
   `;
   return rows.map((r) => ({
     month: r.month,

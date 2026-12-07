@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import { AlertTriangle, Check, ChevronDown, ExternalLink, Layers, Loader2, Pencil, Shuffle, Trash2, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ExternalLink, Layers, Loader2, Pencil, RotateCcw, Send, Shuffle, Trash2, X } from "lucide-react";
 import {
   isTemplate,
   nextTemplate,
@@ -91,6 +91,8 @@ export function CreatedInvoices({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState<{ done: number; total: number } | null>(null);
+  const [publishing, setPublishing] = useState<{ done: number; total: number } | null>(null);
+  const [reverting, setReverting] = useState<{ done: number; total: number } | null>(null);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -103,6 +105,8 @@ export function CreatedInvoices({
         .includes(q),
     );
   }, [rows, query]);
+
+  const drafts = visible.filter((r) => r.status === "draft");
 
   function toggleOne(id: string) {
     setSelected((prev) => {
@@ -119,6 +123,81 @@ export function CreatedInvoices({
       if (all) return new Set();
       return new Set(visible.map((r) => r.id));
     });
+  }
+
+  async function publishIds(ids: string[]) {
+    if (ids.length === 0) return;
+    setPublishing({ done: 0, total: ids.length });
+    let ok = 0;
+    let failed = 0;
+    for (let i = 0; i < ids.length; i += 10) {
+      const chunk = ids.slice(i, i + 10);
+      try {
+        const res = await fetch("/api/admin/a-creer/publish", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ids: chunk }),
+        });
+        const body = (await res.json().catch(() => ({}))) as {
+          published?: number;
+          failed?: number;
+        };
+        if (res.ok) {
+          ok += body.published ?? 0;
+          failed += body.failed ?? 0;
+        } else {
+          failed += chunk.length;
+        }
+      } catch {
+        failed += chunk.length;
+      }
+      setPublishing({ done: Math.min(i + 10, ids.length), total: ids.length });
+    }
+    setPublishing(null);
+    await onChanged(
+      `${ok} facture${ok > 1 ? "s" : ""} envoyée${ok > 1 ? "s" : ""} sur Drive${failed ? `, ${failed} échec${failed > 1 ? "s" : ""}` : ""}.`,
+    );
+  }
+
+  /** Repasse la sélection en brouillon (retire le PDF de Drive). */
+  async function revertSelected() {
+    const ids = [...selected];
+    if (ids.length === 0) return;
+    setReverting({ done: 0, total: ids.length });
+    let ok = 0;
+    let drive = 0;
+    let failed = 0;
+    for (let i = 0; i < ids.length; i += 10) {
+      const chunk = ids.slice(i, i + 10);
+      try {
+        const res = await fetch("/api/admin/a-creer/unpublish", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ids: chunk }),
+        });
+        const body = (await res.json().catch(() => ({}))) as {
+          reverted?: number;
+          driveDeleted?: number;
+          failed?: number;
+        };
+        if (res.ok) {
+          ok += body.reverted ?? 0;
+          drive += body.driveDeleted ?? 0;
+          failed += body.failed ?? 0;
+        } else {
+          failed += chunk.length;
+        }
+      } catch {
+        failed += chunk.length;
+      }
+      setReverting({ done: Math.min(i + 10, ids.length), total: ids.length });
+    }
+    setReverting(null);
+    setSelected(new Set());
+    const parts = [`${ok} repassée${ok > 1 ? "s" : ""} en brouillon`];
+    if (drive > 0) parts.push(`${drive} retirée${drive > 1 ? "s" : ""} de Drive`);
+    if (failed > 0) parts.push(`${failed} échec${failed > 1 ? "s" : ""}`);
+    await onChanged(`${parts.join(", ")}. Ouvre-les, corrige, puis renvoie.`);
   }
 
   async function removeSelected() {
@@ -201,6 +280,39 @@ export function CreatedInvoices({
         </div>
       )}
 
+      {open && (publishing || reverting || drafts.length > 0) && (
+        <div className="px-5 py-2 border-b border-border flex items-center gap-3 flex-wrap bg-accent/5">
+          {reverting ? (
+            <>
+              <Loader2 size={14} className="animate-spin text-warn" />
+              <span className="text-[12.5px]">
+                Retour en brouillon — {reverting.done} / {reverting.total}
+              </span>
+            </>
+          ) : publishing ? (
+            <>
+              <Loader2 size={14} className="animate-spin text-accent" />
+              <span className="text-[12.5px]">
+                Envoi sur Drive — {publishing.done} / {publishing.total}
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="text-[12.5px]">
+                {drafts.length} brouillon{drafts.length > 1 ? "s" : ""} à relire — rien
+                n’est encore sur Drive.
+              </span>
+              <button
+                onClick={() => void publishIds(drafts.map((r) => r.id))}
+                className="btn btn-primary !py-1 !px-2 text-[12px] ml-auto"
+              >
+                <Send size={12} /> Envoyer les {drafts.length}
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
       {open && (deleting || selected.size > 0) && (
         <div className="px-5 py-2 border-b border-border flex items-center gap-3 flex-wrap bg-err/5">
           {deleting ? (
@@ -223,10 +335,17 @@ export function CreatedInvoices({
                 Désélectionner
               </button>
               <button
-                onClick={() => setConfirmDelete(true)}
-                className="btn !py-1 !px-2 text-[12px] !text-err !border-err/40 ml-auto"
+                onClick={() => void revertSelected()}
+                className="btn !py-1 !px-2 text-[12px] ml-auto"
+                title="Retirer de Drive et remettre en brouillon, sans rien perdre"
               >
-                <Trash2 size={12} /> Supprimer ({selected.size})
+                <RotateCcw size={12} /> Repasser en brouillon ({selected.size})
+              </button>
+              <button
+                onClick={() => setConfirmDelete(true)}
+                className="btn !py-1 !px-2 text-[12px] !text-err !border-err/40"
+              >
+                <Trash2 size={12} /> Supprimer
               </button>
             </>
           )}
@@ -350,6 +469,15 @@ export function CreatedInvoices({
                     >
                       <Pencil size={12} /> Modifier
                     </button>
+                    {r.status === "draft" && (
+                      <button
+                        onClick={() => void publishIds([r.id])}
+                        className="btn btn-primary !py-1 !px-2 text-[12px]"
+                        title="Envoyer sur Drive et rapprocher du relevé"
+                      >
+                        <Send size={12} /> Envoyer
+                      </button>
+                    )}
                   </div>
                 </td>
               </tr>

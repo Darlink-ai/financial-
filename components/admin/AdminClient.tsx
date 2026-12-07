@@ -155,11 +155,11 @@ export function AdminClient() {
     setSelected(new Set());
     setPreviews({});
     await reload();
-    const parts = [`${ok} facture${ok > 1 ? "s" : ""} créée${ok > 1 ? "s" : ""}`];
+    const parts = [`${ok} brouillon${ok > 1 ? "s" : ""} préparé${ok > 1 ? "s" : ""}`];
     if (drive > 0) parts.push(`${drive} envoyée${drive > 1 ? "s" : ""} sur Drive`);
     if (failed > 0) parts.push(`${failed} échec${failed > 1 ? "s" : ""}`);
     const detail = failures.length ? ` — ${failures.slice(0, 3).join(" · ")}` : "";
-    setNotice(`${parts.join(", ")}.${detail}`);
+    setNotice(`${parts.join(", ")}. Ouvre-les puis valide quand c’est bon.${detail}`);
   }
 
   /** Génère l'aperçu dans un nouvel onglet, sans rien écrire en base. */
@@ -390,7 +390,7 @@ export function AdminClient() {
                 onClick={() => setConfirmBulk(true)}
                 className="btn btn-primary !py-1 !px-2 text-[12px]"
               >
-                <Check size={12} /> Créer tous ({selectedRows.length})
+                <Check size={12} /> Préparer tous ({selectedRows.length})
               </button>
             </>
           )}
@@ -400,18 +400,19 @@ export function AdminClient() {
       {confirmBulk && (
         <Modal onClose={() => setConfirmBulk(false)} maxWidth="max-w-md">
           <div className="text-[14px] font-medium">
-            Créer {selectedRows.length} facture{selectedRows.length > 1 ? "s" : ""} ?
+            Préparer {selectedRows.length} brouillon{selectedRows.length > 1 ? "s" : ""} ?
           </div>
           <p className="text-[12.5px] text-muted leading-relaxed">
-            Chaque ligne devient une facture (PDF + classement comptable), est envoyée sur
-            Drive et rapprochée du relevé. Aucun aperçu ne s’ouvrira.
+            Chaque ligne devient une facture en brouillon : PDF généré et classé, mais
+            <strong> rien n’est envoyé sur Drive</strong>. Tu les ouvres, tu demandes tes
+            modifs, puis tu les valides une par une — ou d’un coup.
           </p>
           <div className="flex items-center justify-end gap-2 pt-1">
             <button onClick={() => setConfirmBulk(false)} className="btn">
               Annuler
             </button>
             <button onClick={() => void createSelected()} className="btn btn-primary">
-              <Check size={13} /> Créer les {selectedRows.length}
+              <Check size={13} /> Préparer les {selectedRows.length}
             </button>
           </div>
         </Modal>
