@@ -607,13 +607,6 @@ export async function editPendingRow(
     appliedTo = siblings.length;
   }
 
-  // Brouillons déjà générés pour cette famille : ils reprennent les mêmes
-  // réglages (nom, logo, design, description au bon mois).
-  let aligned = 0;
-  if (input.applyToDebtor) {
-    aligned = await alignFamilyDrafts(selfInvoiceId(row));
-  }
-
   // Si un brouillon existe déjà pour cette ligne, il doit refléter la
   // correction — sans partir sur Drive (il reste brouillon).
   const draftId = selfInvoiceId(row);
@@ -640,6 +633,13 @@ export async function editPendingRow(
       template: isTemplate(input.template ?? undefined) ? input.template! : meta.template,
     });
     await regenerateSelfInvoice(draftId, meta.domain, null, { skipDrive: true });
+  }
+
+  // Brouillons déjà générés pour cette famille : ils reprennent les mêmes
+  // réglages (nom, logo, design, description au bon mois).
+  let aligned = 0;
+  if (input.applyToDebtor) {
+    aligned = await alignFamilyDrafts(selfInvoiceId(row));
   }
 
   return {
