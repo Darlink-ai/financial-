@@ -1130,3 +1130,91 @@ export async function unpublishSelfInvoices(
   }
   return { reverted, driveDeleted, failed };
 }
+
+/**
+ * Applique la même présentation à des factures déjà créées : nom, description,
+ * logo (ou absence) et design. Chaque PDF est régénéré et son fichier Drive
+ * remplacé — l'ancien est supprimé si le nom change.
+ *
+ * Les montants ne sont jamais touchés.
+ */
+export async function bulkEditCreatedInvoices(
+  ids: string[],
+  patch: {
+    issuerName?: string | null;
+    description?: string | null;
+    logoDisabled?: boolean;
+    template?: string | null;
+  },
+): Promise<{ updated: number; failed: number }> {
+  let updated = 0;
+  let failed = 0;
+
+  for (const id of ids) {
+    if (!id.startsWith("inv-self-")) {
+      failed++;
+      continue;
+    }
+    try {
+      const data = await getInvoiceWithAttachment(id).catch(() => null);
+      if (!data) {
+        failed++;
+        continue;
+      }
+      const invoice = data.invoice;
+      const meta = await getSelfInvoiceMeta(id);
+      const creditorKey =
+        meta.creditorKey ||
+        merchantKey(meta.label ?? invoice.creditor ?? "") ||
+        `invoice:${id}`;
+
+      let oldFinalName: string | null = null;
+      if (patch.issuerName !== undefined) {
+        const newName = (patch.issuerName ?? "").trim();
+        if (newName && newName !== invoice.creditor) {
+          const nextFinalName =
+            buildFinalName(invoice.invoiceDate, newName, invoice.folderCode) ??
+            invoice.finalName;
+          oldFinalName = invoice.finalName;
+          await updateInvoice(id, { creditor: newName, finalName: nextFinalName });
+        }
+      }
+
+      const description =
+        patch.description !== undefined
+          ? (patch.description ?? "").trim() || null
+          : meta.description;
+      const logoDisabled =
+        patch.logoDisabled !== undefined ? patch.logoDisabled : meta.logoDisabled;
+
+      await setSelfInvoiceMeta(id, {
+        ...meta,
+        creditorKey,
+        description,
+        logoDisabled,
+        logoB64: logoDisabled ? null : meta.logoB64,
+        logoMime: logoDisabled ? null : meta.logoMime,
+        template: isTemplate(patch.template) ? patch.template : meta.template,
+      });
+
+      if (patch.issuerName !== undefined) {
+        await upsertMerchantDefault({
+          creditorKey,
+          issuerName: (patch.issuerName ?? "").trim() || null,
+        });
+      }
+      if (isTemplate(patch.template)) {
+        await upsertMerchantDefault({ creditorKey, template: patch.template });
+      }
+
+      const ok = await regenerateSelfInvoice(id, meta.domain, oldFinalName);
+      if (ok) updated++;
+      else failed++;
+    } catch (e) {
+      console.warn("[a-creer] bulk created edit failed", id, (e as Error).message);
+      failed++;
+    }
+  }
+
+  return { updated, failed };
+}

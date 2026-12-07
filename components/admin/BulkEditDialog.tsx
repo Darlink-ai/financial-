@@ -4,29 +4,37 @@ import { useState } from "react";
 import { Check, Loader2, Shuffle, X } from "lucide-react";
 import { Modal } from "@/components/admin/Modal";
 import { nextTemplate, pickTemplate, templateLabel, type InvoiceTemplate } from "@/lib/invoice-templates";
-import type { Enriched } from "@/components/RowTasksTable";
+
+export type BulkPatch = {
+  issuerName?: string;
+  description?: string;
+  noLogo: boolean;
+  template: string;
+};
 
 /**
- * Édition groupée : applique le même nom d'émetteur, la même description,
- * le même logo et le même design à toutes les lignes sélectionnées.
- * Les montants restent ceux de chaque relevé.
+ * Édition groupée : même nom d'émetteur, même description, même logo et
+ * même design pour une sélection. Qui reçoit quoi est décidé par l'appelant
+ * (`onSubmit`) : lignes à créer ou factures déjà créées.
  */
 export function BulkEditDialog({
-  items,
+  count,
+  seed,
+  title,
   onClose,
-  onDone,
+  onSubmit,
 }: {
-  items: Enriched[];
+  count: number;
+  /** Clé servant à choisir le design par défaut. */
+  seed: string;
+  title: string;
   onClose: () => void;
-  onDone: (message: string) => Promise<void>;
+  onSubmit: (patch: BulkPatch) => Promise<void>;
 }) {
-  const first = items[0];
   const [issuer, setIssuer] = useState("");
   const [description, setDescription] = useState("");
   const [noLogo, setNoLogo] = useState(false);
-  const [template, setTemplate] = useState<InvoiceTemplate>(
-    pickTemplate(first?.creditorKey ?? first?.label ?? "bulk"),
-  );
+  const [template, setTemplate] = useState<InvoiceTemplate>(pickTemplate(seed));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -34,37 +42,12 @@ export function BulkEditDialog({
     setBusy(true);
     setError(null);
     try {
-      const body: Record<string, unknown> = {
-        items: items.map((r) => ({
-          month: r.month,
-          currency: r.accountCurrency,
-          row: r.rowNumber,
-        })),
+      await onSubmit({
+        issuerName: issuer.trim() || undefined,
+        description: description.trim() || undefined,
+        noLogo,
         template,
-      };
-      if (issuer.trim()) body.issuerName = issuer.trim();
-      if (description.trim()) body.description = description.trim();
-      if (noLogo) body.logo = null;
-
-      const res = await fetch("/api/admin/a-creer/rows-edit", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
       });
-      const payload = (await res.json().catch(() => ({}))) as {
-        message?: string;
-        updated?: number;
-        failed?: number;
-      };
-      if (!res.ok) {
-        setError(payload.message ?? `Application impossible (HTTP ${res.status}).`);
-        return;
-      }
-      const total = payload.updated ?? items.length;
-      const failed = payload.failed ?? 0;
-      await onDone(
-        `${total} ligne${total > 1 ? "s" : ""} mise${total > 1 ? "s" : ""} à jour${failed ? `, ${failed} échec${failed > 1 ? "s" : ""}` : ""}.`,
-      );
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -76,10 +59,10 @@ export function BulkEditDialog({
     <Modal onClose={onClose} dismissable={!busy}>
       <div className="flex items-start justify-between gap-3">
         <div>
-          <div className="text-[14px] font-medium">Modifier la sélection</div>
+          <div className="text-[14px] font-medium">{title}</div>
           <div className="text-[11.5px] text-muted mt-0.5">
-            {items.length} ligne{items.length > 1 ? "s" : ""} — même facture type pour toutes,
-            montants inchangés.
+            {count} facture{count > 1 ? "s" : ""} — même présentation pour toutes, montants
+            inchangés.
           </div>
         </div>
         <button onClick={onClose} className="text-muted hover:text-text" title="Fermer">
@@ -94,7 +77,7 @@ export function BulkEditDialog({
           value={issuer}
           onChange={(e) => setIssuer(e.target.value)}
           className="input w-full"
-          placeholder="Émetteur (ex. Commento) — vide = nom du relevé"
+          placeholder="Émetteur (ex. Commentod) — vide = nom actuel"
         />
       </label>
 
@@ -140,7 +123,7 @@ export function BulkEditDialog({
         </button>
         <button onClick={() => void apply()} className="btn btn-primary" disabled={busy}>
           {busy ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
-          Appliquer aux {items.length}
+          Appliquer aux {count}
         </button>
       </div>
     </Modal>

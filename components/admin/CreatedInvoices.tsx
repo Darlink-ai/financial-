@@ -10,6 +10,7 @@ import {
   type InvoiceTemplate,
 } from "@/lib/invoice-templates";
 import { Modal } from "@/components/admin/Modal";
+import { BulkEditDialog, type BulkPatch } from "@/components/admin/BulkEditDialog";
 
 const TH =
   "px-4 py-2.5 text-left text-[10px] uppercase tracking-wider text-muted font-medium whitespace-nowrap";
@@ -94,6 +95,8 @@ export function CreatedInvoices({
   const [deleting, setDeleting] = useState<{ done: number; total: number } | null>(null);
   const [publishing, setPublishing] = useState<{ done: number; total: number } | null>(null);
   const [reverting, setReverting] = useState<{ done: number; total: number } | null>(null);
+  const [bulkEditOpen, setBulkEditOpen] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -157,6 +160,48 @@ export function CreatedInvoices({
     setPublishing(null);
     await onChanged(
       `${ok} facture${ok > 1 ? "s" : ""} envoyée${ok > 1 ? "s" : ""} sur Drive${failed ? `, ${failed} échec${failed > 1 ? "s" : ""}` : ""}.`,
+    );
+  }
+
+  /** Applique nom / description / logo / design à toute la sélection. */
+  async function applyBulk(patch: BulkPatch) {
+    const ids = [...selected];
+    setBulkEditOpen(false);
+    if (ids.length === 0) return;
+    setBulkProgress({ done: 0, total: ids.length });
+
+    let ok = 0;
+    let failed = 0;
+    for (let i = 0; i < ids.length; i += 8) {
+      const chunk = ids.slice(i, i + 8);
+      try {
+        const res = await fetch("/api/admin/a-creer/created-edit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ids: chunk, ...patch }),
+        });
+        const body = (await res.json().catch(() => ({}))) as {
+          updated?: number;
+          failed?: number;
+        };
+        if (res.ok) {
+          ok += body.updated ?? 0;
+          failed += body.failed ?? 0;
+        } else {
+          failed += chunk.length;
+        }
+      } catch {
+        failed += chunk.length;
+      }
+      setBulkProgress({ done: Math.min(i + 8, ids.length), total: ids.length });
+    }
+
+    setBulkProgress(null);
+    setSelected(new Set());
+    await onChanged(
+      `${ok} facture${ok > 1 ? "s" : ""} mise${ok > 1 ? "s" : ""} à jour` +
+        (failed ? `, ${failed} échec${failed > 1 ? "s" : ""}` : "") +
+        ".",
     );
   }
 
@@ -281,6 +326,25 @@ export function CreatedInvoices({
         </div>
       )}
 
+      {bulkProgress && (
+        <div className="px-5 py-2 border-b border-border flex items-center gap-3 bg-accent/5">
+          <Loader2 size={14} className="animate-spin text-accent" />
+          <span className="text-[12.5px]">
+            Mise à jour — {bulkProgress.done} / {bulkProgress.total}
+          </span>
+        </div>
+      )}
+
+      {bulkEditOpen && selected.size > 0 && (
+        <BulkEditDialog
+          count={selected.size}
+          seed={[...selected][0] ?? "bulk"}
+          title="Modifier la sélection"
+          onClose={() => setBulkEditOpen(false)}
+          onSubmit={applyBulk}
+        />
+      )}
+
       {open && (publishing || reverting || drafts.length > 0) && (
         <div className="px-5 py-2 border-b border-border flex items-center gap-3 flex-wrap bg-accent/5">
           {reverting ? (
@@ -336,8 +400,15 @@ export function CreatedInvoices({
                 Désélectionner
               </button>
               <button
-                onClick={() => void revertSelected()}
+                onClick={() => setBulkEditOpen(true)}
                 className="btn !py-1 !px-2 text-[12px] ml-auto"
+                title="Même nom, même description, même logo et même design pour toute la sélection"
+              >
+                <Pencil size={12} /> Modifier la sélection
+              </button>
+              <button
+                onClick={() => void revertSelected()}
+                className="btn !py-1 !px-2 text-[12px]"
                 title="Retirer de Drive et remettre en brouillon, sans rien perdre"
               >
                 <RotateCcw size={12} /> Repasser en brouillon ({selected.size})

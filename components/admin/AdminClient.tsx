@@ -275,14 +275,47 @@ export function AdminClient() {
 
       {bulkEditOpen && selectedRows.length > 0 && (
         <BulkEditDialog
-          items={selectedRows}
+          count={selectedRows.length}
+          seed={selectedRows[0]?.creditorKey ?? selectedRows[0]?.label ?? "bulk"}
+          title="Modifier la sélection"
           onClose={() => setBulkEditOpen(false)}
-          onDone={async (message) => {
+          onSubmit={async (patch) => {
+            const body: Record<string, unknown> = {
+              items: selectedRows.map((r) => ({
+                month: r.month,
+                currency: r.accountCurrency,
+                row: r.rowNumber,
+              })),
+              template: patch.template,
+            };
+            if (patch.issuerName) body.issuerName = patch.issuerName;
+            if (patch.description) body.description = patch.description;
+            if (patch.noLogo) body.logo = null;
+
+            const res = await fetch("/api/admin/a-creer/rows-edit", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(body),
+            });
+            const payload = (await res.json().catch(() => ({}))) as {
+              message?: string;
+              updated?: number;
+              failed?: number;
+            };
+            if (!res.ok) {
+              throw new Error(payload.message ?? `Application impossible (HTTP ${res.status}).`);
+            }
             setBulkEditOpen(false);
             setPreviews({});
             setError(null);
             await reload();
-            setNotice(message);
+            const total = payload.updated ?? selectedRows.length;
+            const failed = payload.failed ?? 0;
+            setNotice(
+              `${total} ligne${total > 1 ? "s" : ""} mise${total > 1 ? "s" : ""} à jour` +
+                (failed ? `, ${failed} échec${failed > 1 ? "s" : ""}` : "") +
+                ".",
+            );
           }}
         />
       )}
