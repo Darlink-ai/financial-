@@ -605,6 +605,34 @@ export async function editPendingRow(
     appliedTo = siblings.length;
   }
 
+  // Si un brouillon existe déjà pour cette ligne, il doit refléter la
+  // correction — sans partir sur Drive (il reste brouillon).
+  const draftId = selfInvoiceId(row);
+  const draft = await getInvoiceWithAttachment(draftId).catch(() => null);
+  if (draft && draft.invoice.status === "draft") {
+    const meta = await getSelfInvoiceMeta(draftId);
+    const nextDescription =
+      input.description !== undefined ? override.description : meta.description;
+    const nextIssuer =
+      input.issuerName !== undefined ? override.issuerName : draft.invoice.creditor;
+    const nextLogoDisabled =
+      input.logo !== undefined ? override.logoDisabled : meta.logoDisabled;
+
+    await updateInvoice(draftId, {
+      ...(nextIssuer ? { creditor: nextIssuer } : {}),
+    });
+    await setSelfInvoiceMeta(draftId, {
+      ...meta,
+      creditorKey,
+      description: nextDescription,
+      logoB64: input.logo !== undefined ? override.logoB64 : meta.logoB64,
+      logoMime: input.logo !== undefined ? override.logoMime : meta.logoMime,
+      logoDisabled: nextLogoDisabled,
+      template: isTemplate(input.template ?? undefined) ? input.template! : meta.template,
+    });
+    await regenerateSelfInvoice(draftId, meta.domain, null, { skipDrive: true });
+  }
+
   return {
     month,
     accountCurrency,
@@ -867,6 +895,7 @@ export async function regenerateSelfInvoice(
   id: string,
   knownDomain?: string | null,
   previousFinalName?: string | null,
+  opts?: { skipDrive?: boolean },
 ): Promise<{
   pdf: Uint8Array;
   number: string;
@@ -930,7 +959,7 @@ export async function regenerateSelfInvoice(
   let uploadedToDrive = false;
   let drivePath = invoice.drivePath;
   let uploadReason: string | undefined;
-  if (invoice.finalName && invoice.folderCode && invoice.folderLabel && invoice.invoiceDate) {
+  if (!opts?.skipDrive && invoice.finalName && invoice.folderCode && invoice.folderLabel && invoice.invoiceDate) {
     try {
       const up = await replaceInvoiceOnDrive({
         pdfBuffer: Buffer.from(pdf),

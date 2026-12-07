@@ -1492,7 +1492,7 @@ export async function listMatchedRowKeys(): Promise<
     SELECT to_char(invoice_date, 'YYYY-MM') AS month, account_currency,
            excel_row_matched AS row, creditor
     FROM invoices
-    WHERE status IN ('matched', 'draft')
+    WHERE status = 'matched'
       AND excel_row_matched IS NOT NULL AND invoice_date IS NOT NULL
   `;
   return rows.map((r) => ({
@@ -2045,4 +2045,25 @@ export async function getDebtorInvoiceDefaults(
     domain: meta.domain,
     number: r.attachment?.name ? r.attachment.name.replace(/\.pdf$/i, "") : null,
   };
+}
+
+/** Lignes du relevé couvertes par un brouillon (facture générée, non envoyée). */
+export async function listDraftRowKeys(): Promise<
+  { id: string; month: string; accountCurrency: string; row: number }[]
+> {
+  const sql = client();
+  const rows = await sql<
+    { id: string; month: string; account_currency: string | null; row: number }[]
+  >`
+    SELECT id, to_char(invoice_date, 'YYYY-MM') AS month, account_currency,
+           excel_row_matched AS row
+    FROM invoices
+    WHERE status = 'draft' AND excel_row_matched IS NOT NULL AND invoice_date IS NOT NULL
+  `;
+  return rows.map((r) => ({
+    id: r.id,
+    month: r.month,
+    accountCurrency: r.account_currency ?? "USD",
+    row: r.row,
+  }));
 }

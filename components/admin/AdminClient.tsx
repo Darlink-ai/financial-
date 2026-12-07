@@ -490,6 +490,55 @@ export function AdminClient() {
             if (bulk) {
               return <span className="text-[12px] text-muted">…</span>;
             }
+            // Brouillon déjà généré : la ligne revient dans « À créer » pour
+            // qu'on puisse l'ouvrir, la corriger et la valider.
+            if (r.draftId) {
+              return (
+                <div className="flex items-center justify-end gap-1.5">
+                  <button
+                    onClick={() =>
+                      window.open(`/api/invoices/${r.draftId}/pdf?v=${Date.now()}`, "_blank")
+                    }
+                    className="btn !py-1 !px-2 text-[12px]"
+                    title="Ouvrir le brouillon"
+                  >
+                    <FileText size={12} /> PDF
+                  </button>
+                  <button
+                    onClick={() => setEditingRow(r)}
+                    className="btn !py-1 !px-2 text-[12px]"
+                    title="Corriger le brouillon"
+                  >
+                    <Pencil size={12} /> Modifier
+                  </button>
+                  <button
+                    onClick={async () => {
+                      setBusy(key);
+                      try {
+                        const res = await fetch("/api/admin/a-creer/publish", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ ids: [r.draftId] }),
+                        });
+                        if (res.ok) {
+                          setPreviews({});
+                          await reload();
+                          setNotice("Brouillon envoyé sur Drive.");
+                        } else {
+                          setError("Envoi impossible.");
+                        }
+                      } finally {
+                        setBusy(null);
+                      }
+                    }}
+                    className="btn btn-primary !py-1 !px-2 text-[12px]"
+                    title="Envoyer sur Drive et rapprocher"
+                  >
+                    <Check size={12} /> Valider
+                  </button>
+                </div>
+              );
+            }
             if (busy === key) {
               return (
                 <span className="inline-flex items-center gap-1.5 text-[12px] text-muted">

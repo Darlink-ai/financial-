@@ -2,6 +2,7 @@ import {
   getExcelSheet,
   insertAutoRowAssignmentIfAbsent,
   listAllRowAssignments,
+  listDraftRowKeys,
   listMatchedRowKeys,
   listExcelSheets,
   reassignRow,
@@ -165,6 +166,8 @@ export type RowAssignmentEnriched = {
   amount: number | null;
   date: string;
   matchedCreditor: string | null;
+  /** Facture en brouillon déjà générée pour cette ligne (à valider). */
+  draftId: string | null;
   /** Saisies faites avant création (montant affiché, description, logo). */
   selfInvoice: {
     amount: number | null;
@@ -197,6 +200,7 @@ export async function enrichAssignments(
   const cache = new Map<string, { sheet: StoredExcelSheet; cols: SheetColumns } | null>();
   // Seules les factures validées comptent : pas besoin de tout l'état.
   const matched = await listMatchedRowKeys();
+  const drafts = await listDraftRowKeys();
   const SHEET_READERS = 3;
   let next = 0;
   await Promise.all(
@@ -209,6 +213,11 @@ export async function enrichAssignments(
       }
     }),
   );
+  const draftBy = new Map<string, string>();
+  for (const d of drafts) {
+    draftBy.set(`${d.month}|${d.accountCurrency}|${d.row}`, d.id);
+  }
+
   const matchedBy = new Map<string, string>();
   for (const m of matched) {
     const k = `${m.month}|${m.accountCurrency}|${m.row}`;
@@ -244,6 +253,7 @@ export async function enrichAssignments(
       amount,
       date,
       matchedCreditor: matchedBy.get(`${a.month}|${a.accountCurrency}|${a.rowNumber}`) ?? null,
+      draftId: draftBy.get(`${a.month}|${a.accountCurrency}|${a.rowNumber}`) ?? null,
     });
   }
   return out;

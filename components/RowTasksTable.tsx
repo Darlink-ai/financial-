@@ -36,6 +36,8 @@ export type Enriched = {
   amount: number | null;
   date: string;
   matchedCreditor: string | null;
+  /** Brouillon déjà généré pour cette ligne, s'il existe. */
+  draftId?: string | null;
   /** Surcharges saisies avant création de la facture. */
   selfInvoice?: {
     amount: number | null;
@@ -219,6 +221,7 @@ export function RowTasksTable({
                       <td className={`${TD} max-w-[420px]`} title={r.description}>
                         <div className="flex items-center gap-2 min-w-0">
                           <span className="truncate">{r.label}</span>
+                          {r.draftId && <span className="badge warn shrink-0">Brouillon</span>}
                           {r.problem && (
                             <span className="inline-flex items-center gap-1 text-[10px] text-err border border-err/40 bg-err/10 rounded px-1.5 py-0.5 shrink-0">
                               <AlertTriangle size={10} /> Problème
