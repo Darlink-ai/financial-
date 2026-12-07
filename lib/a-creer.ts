@@ -261,7 +261,8 @@ export async function resolveRowInvoice(
   // Nom sur la facture : si l'utilisateur en impose un (« Commento » payé
   // sous le libellé « PIXEL LEAD »), c'est lui qui fait foi, et on cherche
   // le logo sur CE nom, pas sur le libellé bancaire.
-  const issuerName = override.issuerName?.trim() || null;
+  const issuerName =
+    override.issuerName?.trim() || defaults?.issuerName?.trim() || null;
   const baseMerchant = await resolveMerchant(row.label || row.description);
   const merchant: Merchant = issuerName
     ? { name: issuerName, domain: (await resolveMerchant(issuerName)).domain }
@@ -514,6 +515,12 @@ export async function editPendingRow(
   }
   if (input.issuerName !== undefined) {
     patch.issuerName = (input.issuerName ?? "").trim() || null;
+    // Le nom fait partie de l'identité du débiteur : on le mémorise pour
+    // ses prochaines lignes (ex. « DREAM STUDIO LLC » → « OurDream AI »).
+    await upsertMerchantDefault({
+      creditorKey,
+      issuerName: patch.issuerName,
+    });
   }
   if (input.template !== undefined) {
     patch.template = isTemplate(input.template) ? input.template : null;

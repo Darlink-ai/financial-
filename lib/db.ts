@@ -1688,11 +1688,13 @@ async function ensureSelfInvoiceSchema(): Promise<void> {
         logo_mime      TEXT,
         logo_disabled  BOOLEAN NOT NULL DEFAULT FALSE,
         template       TEXT,
+        issuer_name    TEXT,
         updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
       )
     `;
     await sql`ALTER TABLE merchant_defaults ADD COLUMN IF NOT EXISTS logo_disabled BOOLEAN NOT NULL DEFAULT FALSE`;
     await sql`ALTER TABLE merchant_defaults ADD COLUMN IF NOT EXISTS template TEXT`;
+    await sql`ALTER TABLE merchant_defaults ADD COLUMN IF NOT EXISTS issuer_name TEXT`;
     await sql`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS self_invoice JSONB`;
   } catch (e) {
     console.warn("[db] ensureSelfInvoiceSchema:", (e as Error).message);
@@ -1813,6 +1815,8 @@ export type MerchantDefault = {
   logoDisabled: boolean;
   /** Mise en page du débiteur — la même pour toutes ses factures. */
   template: string | null;
+  /** Nom imprimé sur la facture (peut différer du libellé bancaire). */
+  issuerName: string | null;
 };
 
 export async function getMerchantDefault(
@@ -1830,9 +1834,11 @@ export async function getMerchantDefault(
       logo_mime: string | null;
       logo_disabled: boolean;
       template: string | null;
+      issuer_name: string | null;
     }[]
   >`
-    SELECT creditor_key, creditor_name, description, logo_b64, logo_mime, logo_disabled, template
+    SELECT creditor_key, creditor_name, description, logo_b64, logo_mime,
+           logo_disabled, template, issuer_name
     FROM merchant_defaults WHERE creditor_key = ${creditorKey}
   `;
   const r = rows[0];
@@ -1845,6 +1851,7 @@ export async function getMerchantDefault(
     logoMime: r.logo_mime,
     logoDisabled: r.logo_disabled === true,
     template: r.template,
+    issuerName: r.issuer_name,
   };
 }
 
@@ -1859,6 +1866,7 @@ export async function upsertMerchantDefault(d: {
   logoMime?: string | null;
   logoDisabled?: boolean;
   template?: string | null;
+  issuerName?: string | null;
 }): Promise<void> {
   if (!d.creditorKey) return;
   await ensureSelfInvoiceSchema();
@@ -1870,10 +1878,13 @@ export async function upsertMerchantDefault(d: {
   const logoDisabled =
     d.logoDisabled !== undefined ? d.logoDisabled : existing?.logoDisabled ?? false;
   const template = d.template !== undefined ? d.template : existing?.template ?? null;
+  const issuerName =
+    d.issuerName !== undefined ? d.issuerName : existing?.issuerName ?? null;
   await sql`
-    INSERT INTO merchant_defaults (creditor_key, creditor_name, description, logo_b64, logo_mime, logo_disabled, template, updated_at)
+    INSERT INTO merchant_defaults (creditor_key, creditor_name, description, logo_b64, logo_mime, logo_disabled, template, issuer_name, updated_at)
     VALUES (${d.creditorKey}, ${d.creditorName ?? existing?.creditorName ?? null},
-            ${description}, ${logoB64}, ${logoMime}, ${logoDisabled}, ${template}, now())
+            ${description}, ${logoB64}, ${logoMime}, ${logoDisabled}, ${template},
+            ${issuerName}, now())
     ON CONFLICT (creditor_key) DO UPDATE SET
       creditor_name = EXCLUDED.creditor_name,
       description   = EXCLUDED.description,
@@ -1881,6 +1892,7 @@ export async function upsertMerchantDefault(d: {
       logo_mime     = EXCLUDED.logo_mime,
       logo_disabled = EXCLUDED.logo_disabled,
       template      = EXCLUDED.template,
+      issuer_name   = EXCLUDED.issuer_name,
       updated_at    = now()
   `;
 }
