@@ -17,6 +17,7 @@
  */
 
 import { classifyAgainstMappings } from "./auto-classify";
+import { effectiveAmount } from "./amounts";
 import { uploadMatchedInvoiceToDrive } from "./auto-process";
 import { merchantKey } from "./creditor-key";
 import {
@@ -287,7 +288,9 @@ export async function resolveRowInvoice(
         ? previous.template
         : inferLegacyTemplate(previous?.number) ??
           pickTemplate(creditorKey || row.label || number);
-  const amount = override.amount ?? row.amount;
+  // Le montant imprimé : la saisie fait foi, sinon on arrondit au-dessus
+  // (jamais moins que le débit, jamais un montant « sale »).
+  const amount = effectiveAmount(row.amount, override.amount) ?? row.amount;
   const inherited = previous
     ? toDefaultTemplate(previous.description, previous.invoiceDate)
     : null;

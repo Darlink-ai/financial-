@@ -8,6 +8,7 @@ import { EditPendingDialog } from "@/components/admin/EditPendingDialog";
 import { Modal } from "@/components/admin/Modal";
 import { AuditDialog } from "@/components/admin/AuditDialog";
 import { BulkEditDialog } from "@/components/admin/BulkEditDialog";
+import { effectiveAmount } from "@/lib/amounts";
 
 type Created = {
   id: string;
@@ -436,9 +437,7 @@ export function AdminClient() {
           }}
           // Montant réellement imprimé : la surcharge si elle existe, sinon
           // le débit du relevé. Le tableau le met en évidence quand il diffère.
-          displayAmount={(r) =>
-            r.selfInvoice?.amount ?? (r.amount != null ? Math.abs(r.amount) : null)
-          }
+          displayAmount={(r) => effectiveAmount(r.amount, r.selfInvoice?.amount)}
           renderRowActions={(r) => {
             const key = keyOf(r);
             const href = previews[key];

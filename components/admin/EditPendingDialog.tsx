@@ -36,6 +36,7 @@ export function EditPendingDialog({
 }) {
   const [loading, setLoading] = useState(true);
   const [amount, setAmount] = useState("");
+  const [bankAmount, setBankAmount] = useState<number | null>(null);
   const [description, setDescription] = useState("");
   const [hasLogo, setHasLogo] = useState(false);
   const [issuer, setIssuer] = useState("");
@@ -59,6 +60,7 @@ export function EditPendingDialog({
         const res = await fetch(`/api/admin/a-creer/row?${qs}`, { cache: "no-store" });
         const data = (await res.json().catch(() => ({}))) as {
           amount?: number;
+          bankAmount?: number;
           description?: string;
           hasLogo?: boolean;
           issuerName?: string;
@@ -70,6 +72,7 @@ export function EditPendingDialog({
           setError(data.message ?? `Chargement impossible (HTTP ${res.status}).`);
         } else {
           setAmount(data.amount != null ? String(data.amount) : "");
+          setBankAmount(data.bankAmount ?? null);
           setDescription(data.description ?? "");
           setHasLogo(data.hasLogo === true);
           setIssuer(data.issuerName ?? "");
@@ -194,6 +197,12 @@ export function EditPendingDialog({
               className="input w-full"
               placeholder="0.00"
             />
+            {bankAmount != null && (
+              <span className="block text-[10.5px] text-muted leading-snug">
+                Débit du relevé : {bankAmount.toFixed(2)} — arrondi au-dessus par défaut
+                (centimes en 30/60/90). Saisis le prix réel si tu le connais : il fera foi.
+              </span>
+            )}
           </label>
 
           <label className="block space-y-1">

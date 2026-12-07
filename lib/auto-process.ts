@@ -80,6 +80,9 @@ export async function rematchInvoicesForBucket(opts: {
   const candidates = state.invoices.filter((inv) => {
     if (!inv.invoiceDate) return false;
     if (inv.invoiceDate.slice(0, 7) !== opts.month) return false;
+    // Facture reconstituée : son montant est un arrondi commercial ou un
+    // prix connu, pas le débit du relevé. Le rapprochement ne le réécrit pas.
+    if (inv.id.startsWith("inv-self-")) return false;
     return inv.creditor != null;
   });
 

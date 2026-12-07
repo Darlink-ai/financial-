@@ -41,6 +41,7 @@ export async function GET(req: Request) {
     return NextResponse.json({
       ok: true,
       amount: resolved.amount,
+      bankAmount: Math.abs(resolved.row.amount),
       description: resolved.description,
       currency: resolved.row.accountCurrency,
       creditor: resolved.merchant.name,
