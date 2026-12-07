@@ -20,6 +20,7 @@ import { classifyAgainstMappings } from "./auto-classify";
 import { uploadMatchedInvoiceToDrive } from "./auto-process";
 import { merchantKey } from "./creditor-key";
 import {
+  getDebtorInvoiceDefaults,
   getAllMappings,
   getExcelSheet,
   getRowSelfOverride,
@@ -47,6 +48,7 @@ import { resolveMerchant, type Merchant } from "./merchants";
 import {
   buildSelfInvoicePdf,
   fetchMerchantLogo,
+  inferLegacyTemplate,
   isTemplate,
   pickTemplate,
   type InvoiceTemplate,
@@ -196,6 +198,8 @@ async function resolveLogo(opts: {
   ownMime: string | null;
   ownDisabled: boolean;
   fallback: { logoB64: string | null; logoMime: string | null; logoDisabled: boolean } | null;
+  /** Deuxième repli (dernière facture du débiteur). */
+  second?: { logoB64: string | null; logoMime: string | null; logoDisabled: boolean } | null;
   domain: string | null;
 }): Promise<LogoImage | null> {
   if (opts.ownDisabled) return null;
@@ -206,6 +210,11 @@ async function resolveLogo(opts: {
     if (opts.fallback.logoDisabled) return null;
     const dflt = decodeLogo(opts.fallback.logoB64, opts.fallback.logoMime);
     if (dflt) return dflt;
+  }
+  if (opts.second) {
+    if (opts.second.logoDisabled) return null;
+    const prev = decodeLogo(opts.second.logoB64, opts.second.logoMime);
+    if (prev) return prev;
   }
   if (opts.domain) return await fetchMerchantLogo(opts.domain);
   return null;
@@ -244,6 +253,9 @@ export async function resolveRowInvoice(
   // Saisies faites avant la création de la facture : elles gagnent sur le
   // modèle du débiteur, qui gagne sur les valeurs par défaut.
   const override = await getRowSelfOverride(month, accountCurrency, rowNumber);
+  // Si le débiteur n'a pas de modèle enregistré, on reprend la dernière
+  // facture qu'on lui a déjà faite : mêmes positions, même logo, même design.
+  const previous = await getDebtorInvoiceDefaults(creditorKey);
 
   // Nom sur la facture : si l'utilisateur en impose un (« Commento » payé
   // sous le libellé « PIXEL LEAD »), c'est lui qui fait foi, et on cherche
@@ -259,7 +271,8 @@ export async function resolveRowInvoice(
     ownMime: override.logoMime,
     ownDisabled: override.logoDisabled,
     fallback: defaults,
-    domain: merchant.domain,
+    second: previous,
+    domain: merchant.domain ?? previous?.domain ?? null,
   });
 
   const number = selfInvoiceNumber(row);
@@ -270,13 +283,21 @@ export async function resolveRowInvoice(
     ? defaults.template
     : isTemplate(override.template)
       ? override.template
-      : pickTemplate(creditorKey || row.label || number);
+      : isTemplate(previous?.template)
+        ? previous.template
+        : inferLegacyTemplate(previous?.number) ??
+          pickTemplate(creditorKey || row.label || number);
   const amount = override.amount ?? row.amount;
+  const inherited = previous
+    ? toDefaultTemplate(previous.description, previous.invoiceDate)
+    : null;
   const description = override.description?.trim()
     ? override.description
     : defaults?.description?.trim()
       ? fromDefaultTemplate(defaults.description, row.dateIso)
-      : lineDescription(row);
+      : inherited
+        ? fromDefaultTemplate(inherited, row.dateIso)
+        : lineDescription(row);
 
   return { row, merchant, logo, creditorKey, number, description, amount, template };
 }

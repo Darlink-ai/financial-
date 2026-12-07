@@ -1973,3 +1973,60 @@ export async function replaceInvoiceAttachment(
     WHERE id = ${id}
   `;
 }
+
+export type DebtorInvoiceDefaults = {
+  description: string | null;
+  invoiceDate: string | null;
+  template: string | null;
+  logoB64: string | null;
+  logoMime: string | null;
+  logoDisabled: boolean;
+  domain: string | null;
+  /** Numéro de la facture (« INV-202610-020 »). */
+  number: string | null;
+};
+
+/**
+ * Dernière facture reconstituée d'un débiteur : sert de référence quand
+ * `merchant_defaults` n'a jamais été rempli (factures créées avant, ou
+ * créées une par une sans « appliquer aux autres »).
+ */
+export async function getDebtorInvoiceDefaults(
+  creditorKey: string,
+): Promise<DebtorInvoiceDefaults | null> {
+  if (!creditorKey) return null;
+  await ensureSelfInvoiceSchema();
+  const sql = client();
+  const rows = await sql<
+    {
+      invoice_date: Date | null;
+      creditor: string | null;
+      self_invoice: unknown;
+      attachment: { name?: string } | null;
+    }[]
+  >`
+    SELECT invoice_date, creditor, self_invoice, attachment
+    FROM invoices
+    WHERE mailbox_id = 'self-billed'
+      AND self_invoice IS NOT NULL
+      AND (
+        self_invoice->>'creditorKey' = ${creditorKey}
+        OR (self_invoice->>'creditorKey' IS NULL AND lower(creditor) = ${creditorKey})
+      )
+    ORDER BY invoice_date DESC NULLS LAST, id DESC
+    LIMIT 1
+  `;
+  const r = rows[0];
+  if (!r) return null;
+  const meta = mapSelfMeta(r.self_invoice);
+  return {
+    description: meta.description,
+    invoiceDate: r.invoice_date ? r.invoice_date.toISOString().slice(0, 10) : null,
+    template: meta.template,
+    logoB64: meta.logoB64,
+    logoMime: meta.logoMime,
+    logoDisabled: meta.logoDisabled,
+    domain: meta.domain,
+    number: r.attachment?.name ? r.attachment.name.replace(/\.pdf$/i, "") : null,
+  };
+}

@@ -24,6 +24,7 @@ export {
   STYLE_IDS,
   LAYOUT_LABELS,
   STYLE_LABELS,
+  inferLegacyTemplate,
   isTemplate,
   nextTemplate,
   pickTemplate,

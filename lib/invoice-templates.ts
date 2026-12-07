@@ -110,6 +110,21 @@ export function pickTemplate(seed: string): TemplateId {
   return TEMPLATE_IDS[h % TEMPLATE_IDS.length];
 }
 
+/**
+ * Les toutes premières factures tiraient leur design parmi 4 modèles, sans
+ * le mémoriser. On peut le recalculer depuis leur numéro pour leur rester
+ * fidèle quand on en crée une nouvelle du même débiteur.
+ */
+const LEGACY_PICK = ["classic", "minimal", "band", "serif"] as const;
+
+export function inferLegacyTemplate(number: string | null | undefined): TemplateId | null {
+  if (!number) return null;
+  let h = 0;
+  for (let i = 0; i < number.length; i++) h = (h * 31 + number.charCodeAt(i)) >>> 0;
+  const old = LEGACY_PICK[h % LEGACY_PICK.length];
+  return LEGACY[old] ?? null;
+}
+
 export function nextTemplate(v: string | null | undefined): TemplateId {
   const cur = resolveTemplate(v)?.id ?? TEMPLATE_IDS[0];
   const i = TEMPLATE_IDS.indexOf(cur);
