@@ -19,7 +19,7 @@
 import { classifyAgainstMappings } from "./auto-classify";
 import { effectiveAmount } from "./amounts";
 import { uploadMatchedInvoiceToDrive } from "./auto-process";
-import { merchantKey } from "./creditor-key";
+import { familyKey, merchantKey } from "./creditor-key";
 import {
   deleteInvoice,
   getDebtorInvoiceDefaults,
@@ -251,7 +251,11 @@ export async function resolveRowInvoice(
   if (!row) return null;
 
   const creditorKey = merchantKey(row.label || row.description);
-  const defaults = await getMerchantDefault(creditorKey);
+  // PayPal & co : chaque partenaire a son propre libellé, mais le modèle est
+  // commun à la famille (« paypal »). On essaie le libellé exact, puis la famille.
+  const famKey = familyKey(row.label || row.description);
+  const defaults =
+    (await getMerchantDefault(creditorKey)) ?? (await getMerchantDefault(famKey));
   // Saisies faites avant la création de la facture : elles gagnent sur le
   // modèle du débiteur, qui gagne sur les valeurs par défaut.
   const override = await getRowSelfOverride(month, accountCurrency, rowNumber);
@@ -431,7 +435,10 @@ export async function createSelfInvoice(
   });
 
   // La mise en page choisie devient celle du débiteur, pour les suivantes.
-  await upsertMerchantDefault({ creditorKey, template: built.template });
+  await upsertMerchantDefault({
+    creditorKey: familyKey(row.label || row.description) || creditorKey,
+    template: built.template,
+  });
 
   // 4. Brouillon : on s'arrête là. La facture est ouvrable et modifiable,
   //    rien ne part sur Drive tant que l'utilisateur n'a pas validé.
@@ -537,15 +544,16 @@ export async function editPendingRow(
     // Le nom fait partie de l'identité du débiteur : on le mémorise pour
     // ses prochaines lignes (ex. « DREAM STUDIO LLC » → « OurDream AI »).
     await upsertMerchantDefault({
-      creditorKey,
+      creditorKey: familyKey(row.label || row.description) || creditorKey,
       issuerName: patch.issuerName,
     });
   }
+  const defaultKey = familyKey(row.label || row.description) || creditorKey;
   if (input.template !== undefined) {
     patch.template = isTemplate(input.template) ? input.template : null;
     // Le design est une propriété du débiteur, pas de la ligne.
     await upsertMerchantDefault({
-      creditorKey,
+      creditorKey: defaultKey,
       template: patch.template,
     });
   }
@@ -560,7 +568,7 @@ export async function editPendingRow(
 
     // Modèle du débiteur : repris par les lignes qui n'ont pas de surcharge.
     await upsertMerchantDefault({
-      creditorKey,
+      creditorKey: familyKey(row.label || row.description) || creditorKey,
       description: template,
       logoB64: input.logo !== undefined ? override.logoB64 : undefined,
       logoMime: input.logo !== undefined ? override.logoMime : undefined,
@@ -672,7 +680,10 @@ export async function editSelfInvoice(
         buildFinalName(invoice.invoiceDate, newName, invoice.folderCode) ?? invoice.finalName;
       previousFinalName = invoice.finalName;
       await updateInvoice(id, { creditor: newName, finalName: nextFinalName });
-      await upsertMerchantDefault({ creditorKey, issuerName: newName });
+      await upsertMerchantDefault({
+        creditorKey: familyKey(meta.label ?? "") || creditorKey,
+        issuerName: newName,
+      });
     } else if (!newName) {
       await upsertMerchantDefault({ creditorKey, issuerName: null });
     }
@@ -717,9 +728,11 @@ export async function editSelfInvoice(
     template,
   });
 
-  // Le design vaut pour tout le débiteur, même sans « appliquer aux autres ».
+  // Le modèle vaut pour toute la famille (PayPal, etc.), même sans
+  // « appliquer aux autres ».
+  const defaultKey = familyKey(meta.label ?? "") || creditorKey;
   if (input.template !== undefined) {
-    await upsertMerchantDefault({ creditorKey, template });
+    await upsertMerchantDefault({ creditorKey: defaultKey, template });
   }
 
   if (input.saveAsDefault) {
@@ -1199,14 +1212,18 @@ export async function bulkEditCreatedInvoices(
         template: isTemplate(patch.template) ? patch.template : meta.template,
       });
 
-      if (patch.issuerName !== undefined) {
+      const defaultKey = familyKey(meta.label ?? "") || creditorKey;
+      if (patch.issuerName !== undefined || patch.description !== undefined || patch.logoDisabled) {
         await upsertMerchantDefault({
-          creditorKey,
-          issuerName: (patch.issuerName ?? "").trim() || null,
+          creditorKey: defaultKey,
+          issuerName:
+            patch.issuerName !== undefined ? (patch.issuerName ?? "").trim() || null : undefined,
+          description: patch.description !== undefined ? description : undefined,
+          logoDisabled: patch.logoDisabled === true ? true : undefined,
         });
       }
       if (isTemplate(patch.template)) {
-        await upsertMerchantDefault({ creditorKey, template: patch.template });
+        await upsertMerchantDefault({ creditorKey: defaultKey, template: patch.template });
       }
 
       const ok = await regenerateSelfInvoice(id, meta.domain, oldFinalName);

@@ -15,3 +15,17 @@ export function merchantKey(raw: string): string {
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
 }
+
+/**
+ * Clé « famille » d'un libellé de relevé : tout ce qui précède l'astérisque.
+ *
+ *   "PAYPAL *JEANNETTAHADDOK27" → "paypal"
+ *   "PAYPAL *KJONES6"           → "paypal"
+ *
+ * Les débits PayPal sont des paiements à des partenaires distincts, mais ils
+ * relèvent tous du même prestataire : un seul modèle doit les couvrir.
+ */
+export function familyKey(raw: string): string {
+  const head = (raw.split("*")[0] ?? raw).trim();
+  return merchantKey(head);
+}

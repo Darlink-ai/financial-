@@ -9,6 +9,7 @@ import { Modal } from "@/components/admin/Modal";
 import { AuditDialog } from "@/components/admin/AuditDialog";
 import { BulkEditDialog } from "@/components/admin/BulkEditDialog";
 import { effectiveAmount } from "@/lib/amounts";
+import { familyKey } from "@/lib/creditor-key";
 
 type Created = {
   id: string;
@@ -339,17 +340,16 @@ export function AdminClient() {
           rowNumber={editingRow.rowNumber}
           label={editingRow.label}
           siblingCount={
-            editingRow.creditorKey
-              ? (items ?? []).filter(
-                  (x) =>
-                    x.creditorKey === editingRow.creditorKey &&
-                    !(
-                      x.month === editingRow.month &&
-                      x.accountCurrency === editingRow.accountCurrency &&
-                      x.rowNumber === editingRow.rowNumber
-                    ),
-                ).length
-              : 0
+            (items ?? []).filter(
+              (x) =>
+                familyKey(x.label || "") === familyKey(editingRow.label || "") &&
+                familyKey(editingRow.label || "") !== "" &&
+                !(
+                  x.month === editingRow.month &&
+                  x.accountCurrency === editingRow.accountCurrency &&
+                  x.rowNumber === editingRow.rowNumber
+                ),
+            ).length
           }
           onClose={() => setEditingRow(null)}
           onSaved={async (message, appliedTo = 0) => {

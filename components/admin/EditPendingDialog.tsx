@@ -152,9 +152,10 @@ export function EditPendingDialog({
         setError(payload.message ?? `Enregistrement impossible (HTTP ${res.status}).`);
         return;
       }
+      const others = siblingCount;
       const extra =
-        applyToDebtor && payload.appliedTo
-          ? ` Modèle appliqué à ${payload.appliedTo} autre${payload.appliedTo > 1 ? "s" : ""} ligne${payload.appliedTo > 1 ? "s" : ""} de ce débiteur.`
+        applyToDebtor && others > 0
+          ? ` Modèle appliqué à ${others} autre${others > 1 ? "s" : ""} ligne${others > 1 ? "s" : ""} de ce débiteur.`
           : "";
       await onSaved(
         `Ligne #${rowNumber} mise à jour.${extra}`,
