@@ -147,16 +147,24 @@ export function EditPendingDialog({
       const payload = (await res.json().catch(() => ({}))) as {
         message?: string;
         appliedTo?: number;
+        aligned?: number;
       };
       if (!res.ok) {
         setError(payload.message ?? `Enregistrement impossible (HTTP ${res.status}).`);
         return;
       }
-      const others = siblingCount;
-      const extra =
-        applyToDebtor && others > 0
-          ? ` Modèle appliqué à ${others} autre${others > 1 ? "s" : ""} ligne${others > 1 ? "s" : ""} de ce débiteur.`
-          : "";
+      const bits: string[] = [];
+      if (applyToDebtor && siblingCount > 0) {
+        bits.push(
+          `${siblingCount} autre${siblingCount > 1 ? "s" : ""} ligne${siblingCount > 1 ? "s" : ""} mise${siblingCount > 1 ? "s" : ""} à jour`,
+        );
+      }
+      if (applyToDebtor && (payload.aligned ?? 0) > 0) {
+        bits.push(
+          `${payload.aligned} brouillon${(payload.aligned ?? 0) > 1 ? "s" : ""} aligné${(payload.aligned ?? 0) > 1 ? "s" : ""}`,
+        );
+      }
+      const extra = bits.length ? ` ${bits.join(", ")}.` : "";
       await onSaved(
         `Ligne #${rowNumber} mise à jour.${extra}`,
         applyToDebtor ? payload.appliedTo ?? 0 : 0,

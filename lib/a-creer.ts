@@ -512,6 +512,8 @@ export type EditedPendingRow = {
   creditorKey: string | null;
   /** Nombre d'autres lignes en attente pour ce débiteur. */
   appliedTo: number;
+  /** Nombre de brouillons de la famille alignés sur celui-ci. */
+  aligned: number;
 };
 
 /**
@@ -605,6 +607,13 @@ export async function editPendingRow(
     appliedTo = siblings.length;
   }
 
+  // Brouillons déjà générés pour cette famille : ils reprennent les mêmes
+  // réglages (nom, logo, design, description au bon mois).
+  let aligned = 0;
+  if (input.applyToDebtor) {
+    aligned = await alignFamilyDrafts(selfInvoiceId(row));
+  }
+
   // Si un brouillon existe déjà pour cette ligne, il doit refléter la
   // correction — sans partir sur Drive (il reste brouillon).
   const draftId = selfInvoiceId(row);
@@ -640,7 +649,54 @@ export async function editPendingRow(
     override,
     creditorKey,
     appliedTo,
+    aligned,
   };
+}
+
+/**
+ * Aligne tous les brouillons d'une même famille (PayPal…) sur les réglages
+ * d'un brouillon de référence : nom, logo, design, et description — cette
+ * dernière est recalculée avec le mois de chaque facture.
+ */
+async function alignFamilyDrafts(sourceId: string): Promise<number> {
+  const src = await getInvoiceWithAttachment(sourceId).catch(() => null);
+  if (!src || src.invoice.status !== "draft") return 0;
+  const srcMeta = await getSelfInvoiceMeta(sourceId);
+  const fam = familyKey(srcMeta.label ?? "");
+  if (!fam) return 0;
+
+  const sourceTemplate = toDefaultTemplate(srcMeta.description, src.invoice.invoiceDate);
+  const all = await listSelfInvoices(500);
+  const targets = all.filter(
+    (r) => r.id !== sourceId && r.status === "draft" && familyKey(r.label ?? "") === fam,
+  );
+
+  let aligned = 0;
+  for (const t of targets) {
+    try {
+      const meta = await getSelfInvoiceMeta(t.id);
+      const description =
+        sourceTemplate && t.invoiceDate
+          ? fromDefaultTemplate(sourceTemplate, t.invoiceDate)
+          : meta.description;
+      const finalName =
+        buildFinalName(t.invoiceDate, src.invoice.creditor, t.folderCode) ?? t.finalName;
+      await updateInvoice(t.id, { creditor: src.invoice.creditor, finalName });
+      await setSelfInvoiceMeta(t.id, {
+        ...meta,
+        description,
+        logoB64: srcMeta.logoB64,
+        logoMime: srcMeta.logoMime,
+        logoDisabled: srcMeta.logoDisabled,
+        template: srcMeta.template,
+      });
+      await regenerateSelfInvoice(t.id, srcMeta.domain, null, { skipDrive: true });
+      aligned++;
+    } catch (e) {
+      console.warn("[a-creer] align draft failed", t.id, (e as Error).message);
+    }
+  }
+  return aligned;
 }
 
 export type EditSelfInvoiceInput = {
@@ -1255,7 +1311,10 @@ export async function bulkEditCreatedInvoices(
         await upsertMerchantDefault({ creditorKey: defaultKey, template: patch.template });
       }
 
-      const ok = await regenerateSelfInvoice(id, meta.domain, oldFinalName);
+      const isDraft = invoice.status === "draft";
+      const ok = await regenerateSelfInvoice(id, meta.domain, isDraft ? null : oldFinalName, {
+        skipDrive: isDraft,
+      });
       if (ok) {
         updated++;
         if (ok.uploadedToDrive) driveUpdated++;
