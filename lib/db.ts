@@ -1907,6 +1907,7 @@ export type SelfInvoiceRow = {
   accountCurrency: string;
   excelRowMatched: number | null;
   finalName: string | null;
+  folderCode: string | null;
   drivePath: string | null;
   status: string;
   number: string | null;
@@ -1931,6 +1932,7 @@ export async function listSelfInvoices(limit = 200): Promise<SelfInvoiceRow[]> {
       account_currency: string | null;
       excel_row_matched: number | null;
       final_name: string | null;
+      folder_code: string | null;
       drive_path: string | null;
       status: string;
       attachment: { name?: string } | null;
@@ -1938,7 +1940,7 @@ export async function listSelfInvoices(limit = 200): Promise<SelfInvoiceRow[]> {
     }[]
   >`
     SELECT id, creditor, amount, currency, invoice_date, account_currency,
-           excel_row_matched, final_name, drive_path, status, attachment,
+           excel_row_matched, final_name, folder_code, drive_path, status, attachment,
            self_invoice
     FROM invoices
     WHERE mailbox_id = 'self-billed'
@@ -1961,6 +1963,7 @@ export async function listSelfInvoices(limit = 200): Promise<SelfInvoiceRow[]> {
       accountCurrency: r.account_currency ?? "USD",
       excelRowMatched: r.excel_row_matched,
       finalName: r.final_name,
+      folderCode: r.folder_code,
       drivePath: r.drive_path,
       status: r.status,
       number: r.attachment?.name ? r.attachment.name.replace(/\.pdf$/i, "") : null,

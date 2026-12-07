@@ -24,6 +24,7 @@ export type CreatedInvoice = {
   accountCurrency: string;
   excelRowMatched: number | null;
   finalName: string | null;
+  folderCode: string | null;
   drivePath: string | null;
   status: string;
   number: string | null;
@@ -524,6 +525,7 @@ function EditDialog({
   onSaved: (message: string) => Promise<void>;
 }) {
   const [amount, setAmount] = useState(invoice.amount != null ? String(invoice.amount) : "");
+  const [issuer, setIssuer] = useState(invoice.creditor ?? "");
   const [description, setDescription] = useState(effectiveDescription(invoice));
   const [logo, setLogo] = useState<{ b64: string; mime: string; preview: string } | null>(null);
   const [removeLogo, setRemoveLogo] = useState(false);
@@ -571,6 +573,7 @@ function EditDialog({
         template,
       };
       body.description = description;
+      body.issuerName = issuer.trim();
       if (amount.trim() !== "") {
         const n = Number(amount.replace(",", "."));
         if (!Number.isFinite(n) || n <= 0) {
@@ -638,6 +641,20 @@ function EditDialog({
             <X size={16} />
           </button>
         </div>
+
+        <label className="block space-y-1">
+          <span className="text-[11px] text-muted">Nom sur la facture</span>
+          <input
+            type="text"
+            value={issuer}
+            onChange={(e) => setIssuer(e.target.value)}
+            className="input w-full"
+            placeholder="Nom de l’émetteur"
+          />
+          <span className="block text-[10.5px] text-muted leading-snug">
+            Le PDF et le fichier Drive sont renommés si tu changes ce nom.
+          </span>
+        </label>
 
         <label className="block space-y-1">
           <span className="text-[11px] text-muted">Montant ({invoice.currency ?? "—"})</span>

@@ -621,6 +621,8 @@ export type EditSelfInvoiceInput = {
   applyAmount?: boolean;
   /** Change la mise en page (null = on garde). */
   template?: InvoiceTemplate | null;
+  /** Nom imprimé sur la facture (null = revenir au nom actuel du débiteur). */
+  issuerName?: string | null;
 };
 
 export type EditedSelfInvoice = {
@@ -660,6 +662,21 @@ export async function editSelfInvoice(
     meta.creditorKey ||
     merchantKey(meta.label ?? invoice.creditor ?? "") ||
     `invoice:${id}`;
+
+  // Nom de l'émetteur : change le créditeur ET le nom du fichier Drive.
+  let previousFinalName: string | null = null;
+  if (input.issuerName !== undefined) {
+    const newName = (input.issuerName ?? "").trim();
+    if (newName && newName !== invoice.creditor) {
+      const nextFinalName =
+        buildFinalName(invoice.invoiceDate, newName, invoice.folderCode) ?? invoice.finalName;
+      previousFinalName = invoice.finalName;
+      await updateInvoice(id, { creditor: newName, finalName: nextFinalName });
+      await upsertMerchantDefault({ creditorKey, issuerName: newName });
+    } else if (!newName) {
+      await upsertMerchantDefault({ creditorKey, issuerName: null });
+    }
+  }
 
   // Montant : validé, et seulement s'il change vraiment.
   if (input.amount !== undefined && input.amount !== null) {
@@ -720,7 +737,7 @@ export async function editSelfInvoice(
     });
   }
 
-  const regenerated = await regenerateSelfInvoice(id, meta.domain);
+  const regenerated = await regenerateSelfInvoice(id, meta.domain, previousFinalName);
   if (!regenerated) return null;
 
   // Application en masse aux autres factures déjà créées de ce débiteur.
@@ -735,6 +752,7 @@ export async function editSelfInvoice(
         logoDisabled,
         amount: input.applyAmount === true ? invoice.amount : null,
         template,
+        issuerName: input.issuerName !== undefined ? (input.issuerName ?? "").trim() || null : undefined,
       })
     : { updated: 0, failed: 0, capped: false };
 
@@ -777,6 +795,8 @@ export async function applyMerchantDefaultsToInvoices(opts: {
   amount?: number | null;
   /** Mise en page à réappliquer (null = on garde). */
   template?: InvoiceTemplate | null;
+  /** Nom à réappliquer (null = on garde). */
+  issuerName?: string | null;
   limit?: number;
 }): Promise<{ updated: number; failed: number; capped: boolean }> {
   const limit = opts.limit ?? APPLY_BATCH_LIMIT;
@@ -792,6 +812,13 @@ export async function applyMerchantDefaultsToInvoices(opts: {
   for (const t of targets.slice(0, limit)) {
     try {
       const meta = await getSelfInvoiceMeta(t.id);
+      let oldFinalName: string | null = null;
+      if (opts.issuerName && opts.issuerName !== t.creditor) {
+        const nextFinalName =
+          buildFinalName(t.invoiceDate, opts.issuerName, t.folderCode) ?? t.finalName;
+        oldFinalName = t.finalName;
+        await updateInvoice(t.id, { creditor: opts.issuerName, finalName: nextFinalName });
+      }
       if (opts.amount != null && opts.amount > 0) {
         await updateInvoice(t.id, { amount: opts.amount });
       }
@@ -808,7 +835,7 @@ export async function applyMerchantDefaultsToInvoices(opts: {
         logoDisabled: opts.logoDisabled,
         template: isTemplate(opts.template) ? opts.template : meta.template,
       });
-      const ok = await regenerateSelfInvoice(t.id, meta.domain);
+      const ok = await regenerateSelfInvoice(t.id, meta.domain, oldFinalName);
       if (ok) updated++;
       else failed++;
     } catch (e) {
@@ -826,6 +853,7 @@ export async function applyMerchantDefaultsToInvoices(opts: {
 export async function regenerateSelfInvoice(
   id: string,
   knownDomain?: string | null,
+  previousFinalName?: string | null,
 ): Promise<{
   pdf: Uint8Array;
   number: string;
@@ -902,6 +930,17 @@ export async function regenerateSelfInvoice(
         uploadedToDrive = true;
         drivePath = up.drivePath;
         await updateInvoice(id, { drivePath: up.drivePath, status: "matched" });
+        // Le nom a changé : l'ancien fichier ne doit pas rester en double.
+        if (previousFinalName && previousFinalName !== invoice.finalName) {
+          try {
+            await deleteInvoiceFromDrive({
+              finalName: previousFinalName,
+              invoiceDateIso: invoice.invoiceDate,
+            });
+          } catch (e) {
+            console.warn("[a-creer] ancien fichier Drive non supprimé", (e as Error).message);
+          }
+        }
       } else {
         uploadReason = "drive_not_configured";
       }
