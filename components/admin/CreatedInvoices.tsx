@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, ChevronDown, ExternalLink, Layers, Loader2, Pencil, Shuffle, X } from "lucide-react";
 import {
   isTemplate,
@@ -87,6 +87,19 @@ export function CreatedInvoices({
   // Replié par défaut : la liste peut compter des dizaines de lignes et
   // repousse la liste « À créer » hors de l'écran.
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return rows;
+    return rows.filter((r) =>
+      [r.number, r.creditor, r.label, r.description]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase()
+        .includes(q),
+    );
+  }, [rows, query]);
 
   return (
     <section className="card overflow-hidden">
@@ -113,6 +126,18 @@ export function CreatedInvoices({
         </span>
       </button>
 
+      {open && rows.length > 0 && (
+        <div className="px-5 py-2 border-b border-border">
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            className="input w-full max-w-sm !py-1 !px-2 text-[12.5px]"
+            placeholder="Rechercher (n°, débiteur, libellé, description…)"
+          />
+        </div>
+      )}
+
       {!open ? null : rows.length === 0 ? (
         <div className="px-5 py-8 text-center text-muted text-[12px] italic">
           Aucune facture créée pour l’instant.
@@ -131,7 +156,7 @@ export function CreatedInvoices({
             </tr>
           </thead>
           <tbody>
-            {rows.map((r) => (
+            {visible.map((r) => (
               <tr key={r.id} className="border-b border-border/40 last:border-b-0 hover:bg-panel2">
                 <td className={`${TD} text-muted font-mono text-[12px]`}>{r.number ?? "—"}</td>
                 <td className={`${TD} tabular-nums whitespace-nowrap`}>
@@ -139,8 +164,15 @@ export function CreatedInvoices({
                 </td>
                 <td className={`${TD} max-w-[240px]`}>
                   <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="truncate" title={r.creditor ?? undefined}>
-                      {r.creditor ?? "—"}
+                    <span className="min-w-0">
+                      <span className="block truncate" title={r.creditor ?? undefined}>
+                        {r.creditor ?? "—"}
+                      </span>
+                      {r.label && r.label !== r.creditor && (
+                        <span className="block truncate text-[10.5px] text-muted" title={r.label}>
+                          relevé : {r.label}
+                        </span>
+                      )}
                     </span>
                     {!r.hasLogo && (
                       <span
