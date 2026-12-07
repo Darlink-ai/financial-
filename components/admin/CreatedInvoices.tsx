@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, ChevronDown, ExternalLink, Layers, Loader2, Pencil, RotateCcw, Send, Shuffle, Trash2, X } from "lucide-react";
 import {
   isTemplate,
@@ -90,6 +90,8 @@ export function CreatedInvoices({
   // repousse la liste « À créer » hors de l'écran.
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [onlyDrafts, setOnlyDrafts] = useState(false);
+  const autoOpened = useRef(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState<{ done: number; total: number } | null>(null);
@@ -100,17 +102,31 @@ export function CreatedInvoices({
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return rows;
-    return rows.filter((r) =>
-      [r.number, r.creditor, r.label, r.description]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase()
-        .includes(q),
-    );
-  }, [rows, query]);
+    let list = rows;
+    if (q) {
+      list = list.filter((r) =>
+        [r.number, r.creditor, r.label, r.description]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase()
+          .includes(q),
+      );
+    }
+    if (onlyDrafts) list = list.filter((r) => r.status === "draft");
+    return list;
+  }, [rows, query, onlyDrafts]);
 
   const drafts = visible.filter((r) => r.status === "draft");
+  const draftCount = rows.filter((r) => r.status === "draft").length;
+
+  // Un brouillon n'est pas une facture validée : on ouvre le panneau pour
+  // qu'il ne reste jamais caché sous un bandeau replié.
+  useEffect(() => {
+    if (!autoOpened.current && draftCount > 0) {
+      autoOpened.current = true;
+      setOpen(true);
+    }
+  }, [draftCount]);
 
   function toggleOne(id: string) {
     setSelected((prev) => {
@@ -317,6 +333,11 @@ export function CreatedInvoices({
         <div className="text-[13px] font-medium">Factures créées</div>
         <span className="text-[11px] text-muted ml-2">
           {rows.length} facture{rows.length > 1 ? "s" : ""}
+          {draftCount > 0 && (
+            <span className="text-warn font-medium">
+              {" "}· {draftCount} brouillon{draftCount > 1 ? "s" : ""}
+            </span>
+          )}
         </span>
         <span className="text-[11px] text-muted ml-auto">
           {open ? "Replier" : "Déplier"} — logo, description et montant modifiables
@@ -325,13 +346,24 @@ export function CreatedInvoices({
 
       {open && rows.length > 0 && (
         <div className="px-5 py-2 border-b border-border">
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            className="input w-full max-w-sm !py-1 !px-2 text-[12.5px]"
-            placeholder="Rechercher (n°, débiteur, libellé, description…)"
-          />
+          <div className="flex items-center gap-2 flex-wrap">
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              className="input flex-1 min-w-[240px] max-w-sm !py-1 !px-2 text-[12.5px]"
+              placeholder="Rechercher (n°, débiteur, libellé, description…)"
+            />
+            <button
+              onClick={() => setOnlyDrafts((v) => !v)}
+              className={
+                "btn !py-1 !px-2 text-[12px] " + (onlyDrafts ? "!border-warn/50 !text-warn" : "")
+              }
+              title="N'afficher que les brouillons"
+            >
+              Brouillons ({rows.filter((r) => r.status === "draft").length})
+            </button>
+          </div>
         </div>
       )}
 

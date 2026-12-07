@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Check, ExternalLink, FileText, Loader2, Pencil, PlusCircle, Search } from "lucide-react";
+import { AlertTriangle, Check, ExternalLink, FileText, Loader2, Pencil, PlusCircle, Search } from "lucide-react";
 import { RowTasksTable, type Enriched } from "@/components/RowTasksTable";
 import { CreatedInvoices, type CreatedInvoice } from "@/components/admin/CreatedInvoices";
 import { EditPendingDialog } from "@/components/admin/EditPendingDialog";
@@ -449,6 +449,18 @@ export function AdminClient() {
             </button>
           </div>
         </Modal>
+      )}
+
+      {created.some((r) => r.status === "draft") && (
+        <div className="card border-warn/40 bg-warn/10 px-4 py-3 text-[12.5px] flex items-start gap-2">
+          <AlertTriangle size={14} className="shrink-0 mt-0.5 text-warn" />
+          <span>
+            {created.filter((r) => r.status === "draft").length} brouillon
+            {created.filter((r) => r.status === "draft").length > 1 ? "s" : ""} à relire —
+            ils sont dans « Factures créées » ci-dessus (rien n’est sur Drive tant qu’ils ne
+            sont pas envoyés).
+          </span>
+        </div>
       )}
 
       {items === null ? (
