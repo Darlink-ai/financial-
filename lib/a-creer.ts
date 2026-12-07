@@ -1146,9 +1146,11 @@ export async function bulkEditCreatedInvoices(
     logoDisabled?: boolean;
     template?: string | null;
   },
-): Promise<{ updated: number; failed: number }> {
+): Promise<{ updated: number; failed: number; driveUpdated: number; driveSkipped: number }> {
   let updated = 0;
   let failed = 0;
+  let driveUpdated = 0;
+  let driveSkipped = 0;
 
   for (const id of ids) {
     if (!id.startsWith("inv-self-")) {
@@ -1208,13 +1210,18 @@ export async function bulkEditCreatedInvoices(
       }
 
       const ok = await regenerateSelfInvoice(id, meta.domain, oldFinalName);
-      if (ok) updated++;
-      else failed++;
+      if (ok) {
+        updated++;
+        if (ok.uploadedToDrive) driveUpdated++;
+        else driveSkipped++;
+      } else {
+        failed++;
+      }
     } catch (e) {
       console.warn("[a-creer] bulk created edit failed", id, (e as Error).message);
       failed++;
     }
   }
 
-  return { updated, failed };
+  return { updated, failed, driveUpdated, driveSkipped };
 }

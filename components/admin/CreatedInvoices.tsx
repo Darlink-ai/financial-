@@ -172,6 +172,8 @@ export function CreatedInvoices({
 
     let ok = 0;
     let failed = 0;
+    let drive = 0;
+    let driveMiss = 0;
     for (let i = 0; i < ids.length; i += 8) {
       const chunk = ids.slice(i, i + 8);
       try {
@@ -183,10 +185,14 @@ export function CreatedInvoices({
         const body = (await res.json().catch(() => ({}))) as {
           updated?: number;
           failed?: number;
+          driveUpdated?: number;
+          driveSkipped?: number;
         };
         if (res.ok) {
           ok += body.updated ?? 0;
           failed += body.failed ?? 0;
+          drive += body.driveUpdated ?? 0;
+          driveMiss += body.driveSkipped ?? 0;
         } else {
           failed += chunk.length;
         }
@@ -198,8 +204,11 @@ export function CreatedInvoices({
 
     setBulkProgress(null);
     setSelected(new Set());
+    const drivePart = drive > 0 ? `, ${drive} fichier${drive > 1 ? "s" : ""} Drive remplacé${drive > 1 ? "s" : ""}` : "";
+    const missPart =
+      driveMiss > 0 ? `, ${driveMiss} restée${driveMiss > 1 ? "s" : ""} sans Drive` : "";
     await onChanged(
-      `${ok} facture${ok > 1 ? "s" : ""} mise${ok > 1 ? "s" : ""} à jour` +
+      `${ok} facture${ok > 1 ? "s" : ""} mise${ok > 1 ? "s" : ""} à jour${drivePart}${missPart}` +
         (failed ? `, ${failed} échec${failed > 1 ? "s" : ""}` : "") +
         ".",
     );
