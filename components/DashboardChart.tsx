@@ -30,6 +30,13 @@ const IFY_ACQUISITION = {
   label: "IFY acquisition",
 };
 
+// Revenus encaissés sur un autre compte bancaire, absent de Factura : ajoutés
+// au CA du graphique seulement (filtre « Tous »). Pas de revenu ni de ligne
+// de relevé créés pour eux ; ce compte sera suivi à partir de janvier 2027.
+const EXTERNAL_REVENUES_EUR: Record<string, number> = {
+  "2026-11": 33000,
+};
+
 /** Récupère un sheet via l'API. Renvoie null si rien stocké. */
 async function fetchSheet(
   month: string,
@@ -212,7 +219,12 @@ export function DashboardChart() {
         filter === "all"
           ? revenues.filter((r) => r.month === ym)
           : revenues.filter((r) => r.month === ym && r.businessId === filter);
-      const ca = filtered.reduce((s, r) => s + (r.capturedAmount ?? 0), 0);
+      const external =
+        filter === "all" && EXTERNAL_REVENUES_EUR[ym]
+          ? convertAmount(EXTERNAL_REVENUES_EUR[ym], "EUR", "USD", ym)
+          : 0;
+      const ca =
+        filtered.reduce((s, r) => s + (r.capturedAmount ?? 0), 0) + external;
       const expenses = expensesByMonth[ym] ?? 0;
       return { month: ym, ca, expenses };
     });
