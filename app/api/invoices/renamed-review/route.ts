@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import {
+  getInvoiceStatus,
   getInvoiceWithAttachment,
   listRenamedInvoices,
   markInvoiceCheckForced,
@@ -77,25 +78,51 @@ export async function POST(req: Request) {
 
       // « Classer quand même »
       if (!blocked) return NextResponse.json({ error: "Cette facture n'est pas bloquée." }, { status: 409 });
-      const occupied = await rowOccupiedBy(target, id);
-      if (occupied) {
-        return NextResponse.json(
-          { error: `Ligne ${parsed.row} déjà rapprochée (${occupied}).` },
-          { status: 409 },
-        );
-      }
-      const drive = await matchAndUpload(id, target);
-      await markInvoiceCheckForced(id, me);
-      return NextResponse.json({ ok: true, drive });
+      const forced = await forceClassify(id, me);
+      if (!forced.ok) return NextResponse.json({ error: forced.error }, { status: 409 });
+      return NextResponse.json({ ok: true, drive: forced.drive });
     }
 
     const ids = Array.isArray(body?.ids) ? body!.ids.filter((x): x is string => typeof x === "string") : [];
     if (ids.length === 0 || typeof body?.validated !== "boolean") {
       return NextResponse.json({ error: "ids et validated requis" }, { status: 400 });
     }
-    const updated = await setRenamedInvoicesReviewed(ids, body.validated ? me : null);
+    // Valider une facture bloquée = dire « elle est bonne » : on la classe
+    // (rapprochement + Drive) avant de la marquer validée.
+    const errors: string[] = [];
+    const okIds: string[] = [];
+    for (const id of ids) {
+      if (body!.validated && (await getInvoiceStatus(id)) === "blocked") {
+        const forced = await forceClassify(id, me);
+        if (!forced.ok) {
+          errors.push(forced.error);
+          continue;
+        }
+      }
+      okIds.push(id);
+    }
+    const updated = okIds.length ? await setRenamedInvoicesReviewed(okIds, body!.validated ? me : null) : 0;
+    if (errors.length) return NextResponse.json({ error: errors.join(" · "), updated }, { status: 409 });
     return NextResponse.json({ ok: true, updated });
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 500 });
   }
+}
+
+/** Classe une facture bloquée sur la ligne de son nom, malgré l'écart signalé. */
+async function forceClassify(
+  id: string,
+  me: string,
+): Promise<{ ok: true; drive: unknown } | { ok: false; error: string }> {
+  const found = await getInvoiceWithAttachment(id);
+  if (!found) return { ok: false, error: "Facture introuvable." };
+  const parsed = parseDirectFileName(found.subject);
+  if (!parsed.ok) return { ok: false, error: `${found.subject} : ${parsed.reason}` };
+  const loaded = await loadRowTarget(parsed.month, parsed.currency, parsed.row, found.subject);
+  if (!loaded.ok) return { ok: false, error: `${found.subject} : ${loaded.message}` };
+  const occupied = await rowOccupiedBy(loaded.target, id);
+  if (occupied) return { ok: false, error: `${found.subject} : ligne ${parsed.row} déjà rapprochée (${occupied}).` };
+  const drive = await matchAndUpload(id, loaded.target);
+  await markInvoiceCheckForced(id, me);
+  return { ok: true, drive };
 }

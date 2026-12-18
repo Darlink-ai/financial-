@@ -7,6 +7,7 @@ import {
   Check,
   CheckCircle2,
   Eye,
+  HelpCircle,
   Loader2,
   RotateCcw,
   ShieldCheck,
@@ -173,15 +174,10 @@ export function RenamedReviewList({ refreshKey = 0 }: { refreshKey?: number }) {
     }
   };
 
-  const force = (it: RenamedInvoice) =>
+  // Valider une facture bloquée la classe (ligne + Drive) côté serveur.
+  const validateBlocked = (it: RenamedInvoice) =>
     withBusy(it.id, async () => {
-      if (
-        !confirm(
-          `Classer quand même « ${it.fileName} » sur ${target(it)} et l'envoyer sur Drive ?\n\nProblème signalé :\n• ${it.checkProblems.join("\n• ")}`,
-        )
-      )
-        return;
-      await post({ action: "force", id: it.id });
+      await post({ ids: [it.id], validated: true });
       await load();
     });
 
@@ -344,13 +340,13 @@ export function RenamedReviewList({ refreshKey = 0 }: { refreshKey?: number }) {
                       {it.status === "blocked" ? (
                         <div className="inline-flex flex-col items-end gap-1.5">
                           <button
-                            onClick={() => force(it)}
+                            onClick={() => validateBlocked(it)}
                             disabled={isBusy}
                             className="btn !py-1 !px-3 !text-[12px] disabled:opacity-50"
-                            title="Le contrôle s'est trompé : rapprocher la ligne et envoyer sur Drive"
+                            title="Elle est bonne malgré l'écart : la classer sur la ligne et l'envoyer sur Drive"
                           >
                             {isBusy ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
-                            Classer quand même
+                            Valider
                           </button>
                           <div className="inline-flex items-center gap-3 text-[12px]">
                             <button
@@ -423,41 +419,99 @@ export function RenamedReviewList({ refreshKey = 0 }: { refreshKey?: number }) {
 function CheckCell({ it }: { it: RenamedInvoice }) {
   if (!it.checkStatus) return <span className="text-[12px] text-muted">Pas contrôlée</span>;
   const inv = it.checkInvoice;
-  const seen =
+  const invoiceLine =
     inv && (inv.total != null || inv.issuer)
-      ? `Facture : ${[inv.issuer, inv.date, inv.total != null ? `${inv.total} ${inv.currency ?? ""}` : null]
+      ? [inv.issuer, inv.date ? formatSwissDate(inv.date) : null, inv.total != null ? `${inv.total} ${inv.currency ?? ""}` : null]
           .filter(Boolean)
-          .join(" · ")}`
+          .join(" · ")
       : null;
+  const rowLine = [target(it), formatAmount(it.amount, it.currency)].filter(Boolean).join(" · ");
+
+  const explain = (title: string, intro: string | null) => (
+    <div className="space-y-2">
+      <div className="font-medium">{title}</div>
+      {intro && <div className="text-muted">{intro}</div>}
+      {it.checkProblems.length > 0 && (
+        <ul className="space-y-1">
+          {it.checkProblems.map((p, i) => (
+            <li key={i}>• {p}</li>
+          ))}
+        </ul>
+      )}
+      {invoiceLine && (
+        <div>
+          <span className="text-muted">Facture lue : </span>
+          {invoiceLine}
+        </div>
+      )}
+      <div>
+        <span className="text-muted">Ligne du relevé : </span>
+        {rowLine}
+      </div>
+    </div>
+  );
+
   if (it.checkStatus === "ok") {
     return (
-      <span className="text-[12px] text-ok inline-flex items-center gap-1" title={seen ?? undefined}>
+      <span className="text-[12px] text-ok inline-flex items-center gap-1">
         <CheckCircle2 size={13} /> Correspond
+        <Hint>{explain("La facture correspond à la ligne", null)}</Hint>
       </span>
     );
   }
   if (it.checkStatus === "forced") {
     return (
-      <div className="text-[12px]">
-        <span className="text-warn inline-flex items-center gap-1">
-          <AlertTriangle size={13} /> Classée quand même ({personName(it.checkForcedBy)})
-        </span>
-        {it.checkProblems.map((p, i) => (
-          <div key={i} className="text-muted">• {p}</div>
-        ))}
-      </div>
+      <span className="text-[12px] text-warn inline-flex items-center gap-1">
+        <AlertTriangle size={13} /> Validée malgré l'écart
+        <Hint>
+          {explain(
+            `Validée par ${personName(it.checkForcedBy)} malgré ce que le contrôle avait trouvé :`,
+            null,
+          )}
+        </Hint>
+      </span>
     );
   }
   return (
-    <div className="text-[12px] text-err">
-      <span className="inline-flex items-center gap-1 font-medium">
-        <AlertTriangle size={13} /> {it.checkStatus === "error" ? "Contrôle impossible" : "Ne correspond pas"}
-      </span>
-      {it.checkProblems.map((p, i) => (
-        <div key={i}>• {p}</div>
-      ))}
-      {seen && <div className="text-muted mt-0.5">{seen}</div>}
-    </div>
+    <span className="inline-flex items-center gap-1.5">
+      <span className="badge err">{it.checkStatus === "error" ? "Contrôle impossible" : "À contrôler"}</span>
+      <Hint>
+        {explain(
+          it.checkStatus === "error" ? "Le contrôle n'a pas pu se faire" : "Pourquoi elle est à contrôler",
+          it.status === "blocked"
+            ? "Elle n'est ni rapprochée ni sur Drive. Si elle est bonne quand même, clique sur Valider : elle sera classée sur la ligne et envoyée sur Drive."
+            : null,
+        )}
+      </Hint>
+    </span>
+  );
+}
+
+/** Petit « ? » : l'explication s'ouvre au survol (en position fixe, pour ne pas être coupée par le tableau). */
+function Hint({ children }: { children: React.ReactNode }) {
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  return (
+    <span
+      className="inline-flex"
+      onMouseEnter={(e) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        const width = 340;
+        const left = Math.max(8, Math.min(r.left - 12, window.innerWidth - width - 8));
+        const below = r.bottom + 6;
+        setPos({ top: below + 220 > window.innerHeight ? Math.max(8, r.top - 226) : below, left });
+      }}
+      onMouseLeave={() => setPos(null)}
+    >
+      <HelpCircle size={14} className="text-muted hover:text-text cursor-help" />
+      {pos && (
+        <span
+          style={{ top: pos.top, left: pos.left, width: 340 }}
+          className="fixed z-50 rounded-xl border border-border bg-panel p-3 text-[12px] leading-snug text-text shadow-xl whitespace-normal text-left font-normal"
+        >
+          {children}
+        </span>
+      )}
+    </span>
   );
 }
 
