@@ -16,6 +16,9 @@ export type InvoiceStatus =
   | "uploaded"
   | "matched"
   | "manual"
+  /** Facture renommée arrêtée par le double contrôle (ne correspond pas à
+   *  la ligne indiquée) : ni rapprochée, ni envoyée sur Drive. */
+  | "blocked"
   /**
    * "Fichier 0" — la facture n'a pas été rapprochée et l'utilisateur a
    * décidé de la mettre de côté (ne correspond à rien de traitable).

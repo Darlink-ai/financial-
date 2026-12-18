@@ -2080,6 +2080,10 @@ async function ensureRenamedReviewSchema(): Promise<void> {
     await sql`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS uploaded_by TEXT`;
     await sql`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS reviewed_by TEXT`;
     await sql`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ`;
+    await sql`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS check_status TEXT`;
+    await sql`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS check_notes TEXT`;
+    await sql`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS checked_at TIMESTAMPTZ`;
+    await sql`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS check_forced_by TEXT`;
   } catch (e) {
     // Deux instances en même temps : la colonne existe déjà, on continue.
     console.warn("ensureRenamedReviewSchema", (e as Error).message);
@@ -2110,6 +2114,12 @@ export type RenamedInvoice = {
   drivePath: string | null;
   accountCurrency: string | null;
   row: number | null;
+  /** Double contrôle facture ↔ ligne : ok, problem, error, forced (classée malgré un problème), null = pas contrôlée. */
+  checkStatus: string | null;
+  checkProblems: string[];
+  checkInvoice: { issuer: string | null; date: string | null; total: number | null; currency: string | null } | null;
+  checkedAt: string | null;
+  checkForcedBy: string | null;
 };
 
 /** Toutes les factures déposées par « Facture (renommée) », les plus récentes d'abord. */
@@ -2122,11 +2132,14 @@ export async function listRenamedInvoices(): Promise<RenamedInvoice[]> {
       creditor: string | null; amount: string | number | null; currency: string | null;
       invoice_date: string | null; folder_code: string | null; final_name: string | null;
       drive_path: string | null; account_currency: string | null; excel_row_matched: number | null;
+      check_status: string | null; check_notes: string | null; checked_at: Date | string | null;
+      check_forced_by: string | null;
     }[]
   >`
     SELECT id, subject, received_at, uploaded_by, reviewed_by, reviewed_at, status,
            creditor, amount, currency, to_char(invoice_date, 'YYYY-MM-DD') AS invoice_date,
-           folder_code, final_name, drive_path, account_currency, excel_row_matched
+           folder_code, final_name, drive_path, account_currency, excel_row_matched,
+           check_status, check_notes, checked_at, check_forced_by
     FROM invoices
     WHERE mailbox_id = 'manual' AND from_email = 'manual@local'
       AND status <> 'archived'
@@ -2150,7 +2163,44 @@ export async function listRenamedInvoices(): Promise<RenamedInvoice[]> {
     drivePath: r.drive_path,
     accountCurrency: r.account_currency,
     row: r.excel_row_matched,
+    checkStatus: r.check_status,
+    ...parseCheckNotes(r.check_notes),
+    checkedAt: iso(r.checked_at),
+    checkForcedBy: r.check_forced_by,
   }));
+}
+
+function parseCheckNotes(raw: string | null): Pick<RenamedInvoice, "checkProblems" | "checkInvoice"> {
+  if (!raw) return { checkProblems: [], checkInvoice: null };
+  try {
+    const d = JSON.parse(raw) as { problems?: string[]; invoice?: RenamedInvoice["checkInvoice"] };
+    return { checkProblems: d.problems ?? [], checkInvoice: d.invoice ?? null };
+  } catch {
+    return { checkProblems: [], checkInvoice: null };
+  }
+}
+
+/** Enregistre le résultat du double contrôle d'une facture renommée. */
+export async function saveInvoiceCheck(
+  id: string,
+  check: { status: string; problems: string[]; invoice: unknown; forcedBy?: string | null },
+): Promise<void> {
+  await ensureRenamedReviewSchema();
+  const notes = JSON.stringify({ problems: check.problems, invoice: check.invoice });
+  await client()`
+    UPDATE invoices
+    SET check_status = ${check.status}, check_notes = ${notes}, checked_at = now(),
+        check_forced_by = COALESCE(${check.forcedBy ?? null}, check_forced_by)
+    WHERE id = ${id}
+  `;
+}
+
+/** Statut d'une facture renommée bloquée → forcée : on ne change que le statut du contrôle. */
+export async function markInvoiceCheckForced(id: string, email: string): Promise<void> {
+  await ensureRenamedReviewSchema();
+  await client()`
+    UPDATE invoices SET check_status = 'forced', check_forced_by = ${email} WHERE id = ${id}
+  `;
 }
 
 /** Valide (email) ou retire la validation (null) de factures renommées. Renvoie le nombre modifié. */

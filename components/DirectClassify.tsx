@@ -120,7 +120,9 @@ export function DirectClassify() {
         <div className="text-[12px] text-muted mt-1">
           Nom du fichier : <span className="font-mono text-text">mois - devise - n° de ligne</span>,
           par exemple <span className="font-mono text-text">octobre - EUR - 185.pdf</span>. Chaque
-          facture est classée directement sur cette ligne et envoyée sur Drive.
+          facture est d'abord contrôlée (montant, date, fournisseur comparés à la ligne) : si elle
+          correspond, elle est classée sur cette ligne et envoyée sur Drive ; sinon elle reste
+          bloquée en rouge ci-dessous.
         </div>
       </div>
       <input

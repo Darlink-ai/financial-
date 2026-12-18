@@ -10,6 +10,7 @@ const map: Record<InvoiceStatus, { label: string; tone: "info" | "warn" | "ok" |
   matched: { label: "Excel ✓", tone: "ok" },
   manual: { label: "Manuel", tone: "warn" },
   archived: { label: "Fichier 0", tone: "warn" },
+  blocked: { label: "Bloquée", tone: "err" },
 };
 
 export function StatusBadge({ status }: { status: InvoiceStatus }) {
