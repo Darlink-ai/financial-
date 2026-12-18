@@ -2204,7 +2204,11 @@ export async function markInvoiceCheckForced(id: string, email: string): Promise
 }
 
 /** Valide (email) ou retire la validation (null) de factures renommées. Renvoie le nombre modifié. */
-export async function setRenamedInvoicesReviewed(ids: string[], email: string | null): Promise<number> {
+export async function setRenamedInvoicesReviewed(
+  ids: string[],
+  email: string | null,
+  opts: { onlyIfUnreviewed?: boolean } = {},
+): Promise<number> {
   if (ids.length === 0) return 0;
   await ensureRenamedReviewSchema();
   const sql = client();
@@ -2212,6 +2216,7 @@ export async function setRenamedInvoicesReviewed(ids: string[], email: string | 
     ? await sql`
         UPDATE invoices SET reviewed_by = ${email}, reviewed_at = now()
         WHERE id = ANY(${ids}) AND mailbox_id = 'manual' AND from_email = 'manual@local'
+          AND (${!opts.onlyIfUnreviewed} OR reviewed_at IS NULL)
       `
     : await sql`
         UPDATE invoices SET reviewed_by = NULL, reviewed_at = NULL

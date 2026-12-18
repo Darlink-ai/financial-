@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
-import { insertIncomingInvoice, saveInvoiceCheck, setInvoiceUploadedBy } from "@/lib/db";
+import { insertIncomingInvoice, saveInvoiceCheck, setInvoiceUploadedBy, setRenamedInvoicesReviewed } from "@/lib/db";
 import { currentEmail } from "@/lib/require-admin";
 import { parseDirectFileName } from "@/lib/direct-file-name";
-import { checkInvoiceAgainstRow } from "@/lib/invoice-row-check";
+import { AUTO_REVIEWER, checkInvoiceAgainstRow } from "@/lib/invoice-row-check";
 import {
   loadRowTarget,
   matchAndUpload,
@@ -100,6 +100,9 @@ export async function POST(req: Request) {
     }
 
     const drive = await matchAndUpload(id, target);
+    // Contrôle passé et facture sur Drive : validée d'office, il ne reste
+    // à regarder que les problèmes.
+    if (drive.uploaded) await setRenamedInvoicesReviewed([id], AUTO_REVIEWER);
     return NextResponse.json({
       ok: true,
       id,

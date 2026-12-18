@@ -9,7 +9,7 @@ import {
 } from "@/lib/db";
 import { currentEmail } from "@/lib/require-admin";
 import { parseDirectFileName } from "@/lib/direct-file-name";
-import { checkInvoiceAgainstRow } from "@/lib/invoice-row-check";
+import { AUTO_REVIEWER, checkInvoiceAgainstRow } from "@/lib/invoice-row-check";
 import { loadRowTarget, matchAndUpload, rowOccupiedBy } from "@/lib/direct-classify-core";
 
 export const runtime = "nodejs";
@@ -71,7 +71,12 @@ export async function POST(req: Request) {
         // Une facture bloquée qui passe maintenant le contrôle est classée.
         if (blocked && check.verdict === "ok" && !(await rowOccupiedBy(target, id))) {
           const drive = await matchAndUpload(id, target);
+          if (drive.uploaded) await setRenamedInvoicesReviewed([id], AUTO_REVIEWER);
           return NextResponse.json({ ok: true, check, matched: true, drive });
+        }
+        // Déjà classée et le contrôle passe : validée d'office si personne ne l'a fait.
+        if (!blocked && check.verdict === "ok" && found.invoice.status === "matched") {
+          await setRenamedInvoicesReviewed([id], AUTO_REVIEWER, { onlyIfUnreviewed: true });
         }
         return NextResponse.json({ ok: true, check, matched: false });
       }

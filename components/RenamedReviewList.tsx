@@ -28,6 +28,7 @@ const NAMES: Record<string, string> = {
   "jacqueline@famelink.ai": "Jacqueline",
   "contact@famelink.ai": "Contact",
   "investisseurs@famelink.ai": "Investisseurs",
+  "controle-auto": "Contrôle auto",
 };
 /** Toujours proposés comme filtre, même sans facture déposée. */
 const ALWAYS_SHOWN = [

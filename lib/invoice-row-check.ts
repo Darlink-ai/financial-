@@ -10,6 +10,9 @@
  */
 import Anthropic from "@anthropic-ai/sdk";
 
+/** « Validée par » d'une facture validée toute seule parce que le contrôle est passé. */
+export const AUTO_REVIEWER = "controle-auto";
+
 export type RowCheckVerdict = "ok" | "problem" | "error";
 
 export type RowCheckResult = {
