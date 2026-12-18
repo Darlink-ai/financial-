@@ -5,6 +5,7 @@ import { Upload, CheckCircle2, AlertCircle, Loader2 } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { parseDirectFileName } from "@/lib/direct-file-name";
 import { formatSignedAmount } from "@/lib/excel-row-display";
+import { RenamedReviewList } from "@/components/RenamedReviewList";
 
 type Item = {
   key: string;
@@ -30,6 +31,7 @@ export function DirectClassify() {
   const { reloadFromDb } = useStore();
   const [items, setItems] = useState<Item[]>([]);
   const [dragOver, setDragOver] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const patch = (key: string, p: Partial<Item>) =>
@@ -86,6 +88,7 @@ export function DirectClassify() {
         }
       }
       await reloadFromDb();
+      setRefreshKey((k) => k + 1);
     })();
   };
 
@@ -175,6 +178,12 @@ export function DirectClassify() {
           </div>
         </div>
       )}
+
+      {/* Tout ce qui a été déposé ici, par personne, avec la validation. */}
+      <div className="pt-2">
+        <div className="text-[14px] font-medium mb-3">Factures renommées déposées</div>
+        <RenamedReviewList refreshKey={refreshKey} />
+      </div>
     </>
   );
 }
