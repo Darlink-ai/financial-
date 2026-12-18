@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertCircle,
   AlertTriangle,
@@ -249,7 +250,7 @@ export function RenamedReviewList({ refreshKey = 0 }: { refreshKey?: number }) {
         {shownValidatable.length > 0 && (
           <button onClick={validateShown} disabled={bulkBusy} className="btn btn-primary disabled:opacity-50">
             {bulkBusy ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
-            Valider les {shownValidatable.length} sans problème
+            Valider les {shownValidatable.length} affichées (hors problèmes)
           </button>
         )}
       </div>
@@ -504,14 +505,16 @@ function Hint({ children }: { children: React.ReactNode }) {
       onMouseLeave={() => setPos(null)}
     >
       <HelpCircle size={14} className="text-muted hover:text-text cursor-help" />
-      {pos && (
-        <span
-          style={{ top: pos.top, left: pos.left, width: 340 }}
-          className="fixed z-50 rounded-xl border border-border bg-panel p-3 text-[12px] leading-snug text-text shadow-xl whitespace-normal text-left font-normal"
-        >
-          {children}
-        </span>
-      )}
+      {pos &&
+        createPortal(
+          <div
+            style={{ top: pos.top, left: pos.left, width: 340 }}
+            className="fixed z-[1000] rounded-xl border border-border bg-panel p-3 text-[12px] leading-snug text-text shadow-xl whitespace-normal text-left font-normal pointer-events-none"
+          >
+            {children}
+          </div>,
+          document.body,
+        )}
     </span>
   );
 }
