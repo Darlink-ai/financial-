@@ -2067,3 +2067,105 @@ export async function listDraftRowKeys(): Promise<
     row: r.row,
   }));
 }
+
+// ─── Factures renommées : qui les a ajoutées, qui les a validées ─────────────
+
+let _renamedReviewSchemaReady = false;
+
+/** Colonnes de suivi des « Facture (renommée) », créées au premier appel. */
+async function ensureRenamedReviewSchema(): Promise<void> {
+  if (_renamedReviewSchemaReady) return;
+  const sql = client();
+  try {
+    await sql`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS uploaded_by TEXT`;
+    await sql`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS reviewed_by TEXT`;
+    await sql`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ`;
+  } catch (e) {
+    // Deux instances en même temps : la colonne existe déjà, on continue.
+    console.warn("ensureRenamedReviewSchema", (e as Error).message);
+  }
+  _renamedReviewSchemaReady = true;
+}
+
+export async function setInvoiceUploadedBy(id: string, email: string | null): Promise<void> {
+  if (!email) return;
+  await ensureRenamedReviewSchema();
+  await client()`UPDATE invoices SET uploaded_by = ${email} WHERE id = ${id}`;
+}
+
+export type RenamedInvoice = {
+  id: string;
+  fileName: string;
+  addedAt: string;
+  uploadedBy: string | null;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  status: string;
+  creditor: string | null;
+  amount: number | null;
+  currency: string | null;
+  invoiceDate: string | null;
+  folderCode: string | null;
+  finalName: string | null;
+  drivePath: string | null;
+  accountCurrency: string | null;
+  row: number | null;
+};
+
+/** Toutes les factures déposées par « Facture (renommée) », les plus récentes d'abord. */
+export async function listRenamedInvoices(): Promise<RenamedInvoice[]> {
+  await ensureRenamedReviewSchema();
+  const rows = await client()<
+    {
+      id: string; subject: string | null; received_at: Date | string; uploaded_by: string | null;
+      reviewed_by: string | null; reviewed_at: Date | string | null; status: string;
+      creditor: string | null; amount: string | number | null; currency: string | null;
+      invoice_date: string | null; folder_code: string | null; final_name: string | null;
+      drive_path: string | null; account_currency: string | null; excel_row_matched: number | null;
+    }[]
+  >`
+    SELECT id, subject, received_at, uploaded_by, reviewed_by, reviewed_at, status,
+           creditor, amount, currency, to_char(invoice_date, 'YYYY-MM-DD') AS invoice_date,
+           folder_code, final_name, drive_path, account_currency, excel_row_matched
+    FROM invoices
+    WHERE mailbox_id = 'manual' AND from_email = 'manual@local'
+      AND status <> 'archived'
+    ORDER BY received_at DESC
+  `;
+  const iso = (d: Date | string | null) => (d == null ? null : new Date(d).toISOString());
+  return rows.map((r) => ({
+    id: r.id,
+    fileName: r.subject ?? r.id,
+    addedAt: iso(r.received_at)!,
+    uploadedBy: r.uploaded_by,
+    reviewedBy: r.reviewed_by,
+    reviewedAt: iso(r.reviewed_at),
+    status: r.status,
+    creditor: r.creditor,
+    amount: r.amount == null ? null : Number(r.amount),
+    currency: r.currency,
+    invoiceDate: r.invoice_date,
+    folderCode: r.folder_code,
+    finalName: r.final_name,
+    drivePath: r.drive_path,
+    accountCurrency: r.account_currency,
+    row: r.excel_row_matched,
+  }));
+}
+
+/** Valide (email) ou retire la validation (null) de factures renommées. Renvoie le nombre modifié. */
+export async function setRenamedInvoicesReviewed(ids: string[], email: string | null): Promise<number> {
+  if (ids.length === 0) return 0;
+  await ensureRenamedReviewSchema();
+  const sql = client();
+  const res = email
+    ? await sql`
+        UPDATE invoices SET reviewed_by = ${email}, reviewed_at = now()
+        WHERE id = ANY(${ids}) AND mailbox_id = 'manual' AND from_email = 'manual@local'
+      `
+    : await sql`
+        UPDATE invoices SET reviewed_by = NULL, reviewed_at = NULL
+        WHERE id = ANY(${ids}) AND mailbox_id = 'manual' AND from_email = 'manual@local'
+      `;
+  return res.count;
+}

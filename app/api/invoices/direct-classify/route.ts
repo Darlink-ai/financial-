@@ -4,8 +4,10 @@ import {
   getAllMappings,
   getExcelSheet,
   insertIncomingInvoice,
+  setInvoiceUploadedBy,
   updateInvoice,
 } from "@/lib/db";
+import { currentEmail } from "@/lib/require-admin";
 import { classifyAgainstMappings, FALLBACK_MAPPING_ID } from "@/lib/auto-classify";
 import { uploadMatchedInvoiceToDrive } from "@/lib/auto-process";
 import { buildFinalName, dateInStatementMonth } from "@/lib/format";
@@ -145,6 +147,8 @@ export async function POST(req: Request) {
       excelRowMatched: row,
       status: "matched",
     });
+    // Qui l'a déposée : sert à la page « Factures renommées » (validation par personne).
+    await setInvoiceUploadedBy(id, await currentEmail().catch(() => null));
 
     let drive: { uploaded: boolean; drivePath?: string | null; reason?: string };
     try {
